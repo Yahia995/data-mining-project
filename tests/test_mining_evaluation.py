@@ -72,6 +72,7 @@ def test_explainability_and_error_categorization():
 
     assert categorize_error("hi", "hi", 1, 0.5) == "short_text"
     assert categorize_error("wallah c'est grave", "wallah cest grave this is long enough", 5, 0.5) == "dialect_or_arabizi_mixing"
-    assert categorize_error("هذا نص عربي طويل جدا", "هذا نص عربي طويل جدا", 1, 0.5) == "dialect_oov_sparse"
-    assert categorize_error("هذا نص عربي طويل جدا", "هذا نص عربي طويل جدا", 5, 0.05) == "emotion_ambiguity"
+    long_ar = "هذا نص عربي طويل جدا يحتوي على كلمات كثيرة ومختلفة"
+    assert categorize_error(long_ar, long_ar, 1, 0.5) == "dialect_oov_sparse"
+    assert categorize_error(long_ar, long_ar, 5, 0.05) == "emotion_ambiguity"
 
