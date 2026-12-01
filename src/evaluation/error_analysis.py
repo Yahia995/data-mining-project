@@ -32,7 +32,10 @@ def explain_prediction(
         return []
 
     cls_idx = classes.index(predicted_class)
-    coefs = model.coef_[cls_idx]
+    if model.coef_.shape[0] == 1 and len(classes) == 2:
+        coefs = model.coef_[0] if cls_idx == 1 else -model.coef_[0]
+    else:
+        coefs = model.coef_[cls_idx]
 
     row_arr = x_row.toarray().ravel() if hasattr(x_row, "toarray") else np.asarray(x_row).ravel()
     nz_idx = np.nonzero(row_arr)[0]
@@ -53,7 +56,10 @@ def get_global_explanations(
     if hasattr(model, "coef_") and hasattr(model, "classes_"):
         out: Dict[str, List[Tuple[str, float]]] = {}
         for idx, cls in enumerate(model.classes_):
-            coefs = model.coef_[idx]
+            if model.coef_.shape[0] == 1 and len(model.classes_) == 2:
+                coefs = model.coef_[0] if idx == 1 else -model.coef_[0]
+            else:
+                coefs = model.coef_[idx]
             top_idx = np.argsort(coefs)[::-1][:top_k]
             out[str(cls)] = [(feature_names[i], round(float(coefs[i]), 4)) for i in top_idx]
         return out
