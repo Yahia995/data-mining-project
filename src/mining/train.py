@@ -1,0 +1,315 @@
+"""Model training and model selection pipeline (DT-35, DT-44, DT-46, DT-47, DT-48).
+
+Trains:
+- EXP-001: MajorityBaseline (DT-35)
+- EXP-002: LogisticRegression on TF-IDF (DT-44)
+- EXP-003: MultinomialNB on TF-IDF with alpha tuning (DT-46)
+- EXP-004: LinearSVC (calibrated) on TF-IDF with C tuning (DT-47)
+- EXP-005: RandomForestClassifier on Combined [TF-IDF | ArSEL | Stylistic] (DT-48)
+- EXP-006: LogisticRegression on Combined [TF-IDF | ArSEL | Stylistic] (ablation check)
+
+Tunes hyperparameters on validation set, evaluates all models on test set,
+logs results to docs/experiments/experiment_log.csv, and saves models to models/.
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+import logging
+import os
+import pickle
+from collections import Counter
+from typing import Any, Dict, List, Optional, Tuple
+
+import numpy as np
+from scipy.sparse import load_npz
+from sklearn.calibration import CalibratedClassifierCV
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.linear_model import LogisticRegression
+from sklearn.naive_bayes import MultinomialNB
+from sklearn.svm import LinearSVC
+
+from src.evaluation.evaluate import compute_metrics
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s — %(message)s",
+    datefmt="%H:%M:%S",
+)
+logger = logging.getLogger(__name__)
+
+
+class MajorityBaseline:
+    """Majority-class baseline classifier (DT-35)."""
+
+    def __init__(self) -> None:
+        self.majority_class_: Optional[str] = None
+        self.classes_: np.ndarray = np.array([])
+
+    def fit(self, X: Any, y: np.ndarray) -> "MajorityBaseline":
+        counts = Counter(y)
+        self.majority_class_ = counts.most_common(1)[0][0]
+        self.classes_ = np.array(sorted(counts.keys()))
+        return self
+
+    def predict(self, X: Any) -> np.ndarray:
+        n = X.shape[0] if hasattr(X, "shape") else len(X)
+        return np.full(n, self.majority_class_, dtype=object)
+
+
+def _save_model(model: Any, path: str) -> None:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as f:
+        pickle.dump(model, f)
+
+
+def _extract_lr_top_features(
+    model: LogisticRegression,
+    feature_names: List[str],
+    top_k: int = 10,
+) -> Dict[str, List[Tuple[str, float]]]:
+    """Extract top-k positive coefficient features per emotion class."""
+    top_features: Dict[str, List[Tuple[str, float]]] = {}
+    for idx, cls in enumerate(model.classes_):
+        coefs = model.coef_[idx]
+        top_idx = np.argsort(coefs)[::-1][:top_k]
+        top_features[str(cls)] = [
+            (feature_names[i], round(float(coefs[i]), 4)) for i in top_idx
+        ]
+    return top_features
+
+
+def train_and_select_models(
+    features_dir: str = "data/processed/features",
+    models_dir: str = "models",
+    exp_log_path: str = "docs/experiments/experiment_log.csv",
+    random_state: int = 42,
+) -> Dict[str, Any]:
+    """Train all candidate models, tune on validation set, evaluate on test set, and select winner."""
+    X_train_tfidf = load_npz(os.path.join(features_dir, "X_train_tfidf.npz"))
+    X_val_tfidf = load_npz(os.path.join(features_dir, "X_val_tfidf.npz"))
+    X_test_tfidf = load_npz(os.path.join(features_dir, "X_test_tfidf.npz"))
+
+    X_train_comb = load_npz(os.path.join(features_dir, "X_train_combined.npz"))
+    X_val_comb = load_npz(os.path.join(features_dir, "X_val_combined.npz"))
+    X_test_comb = load_npz(os.path.join(features_dir, "X_test_combined.npz"))
+
+    y_train = np.load(os.path.join(features_dir, "y_train.npy"), allow_pickle=True)
+    y_val = np.load(os.path.join(features_dir, "y_val.npy"), allow_pickle=True)
+    y_test = np.load(os.path.join(features_dir, "y_test.npy"), allow_pickle=True)
+
+    with open(os.path.join(features_dir, "feature_metadata.json"), "r", encoding="utf-8") as f:
+        meta = json.load(f)
+    all_feature_names = meta["feature_names"]
+    tfidf_feature_names = all_feature_names[: meta["tfidf_dim"]]
+    labels = sorted(np.unique(y_train).tolist())
+
+    os.makedirs(models_dir, exist_ok=True)
+    experiments: List[Dict[str, Any]] = []
+    test_results: Dict[str, Dict[str, Any]] = {}
+    trained_models: Dict[str, Tuple[Any, str]] = {}
+
+    # ── EXP-001: Majority Baseline (DT-35) ───────────────────────────────────
+    baseline = MajorityBaseline().fit(X_train_tfidf, y_train)
+    _save_model(baseline, os.path.join(models_dir, "majority_baseline.pkl"))
+    val_m = compute_metrics(y_val, baseline.predict(X_val_tfidf), labels)
+    test_m = compute_metrics(y_test, baseline.predict(X_test_tfidf), labels)
+    test_results["MajorityBaseline"] = test_m
+    trained_models["MajorityBaseline"] = (baseline, "tfidf")
+    experiments.append({
+        "exp_id": "EXP-001",
+        "dataset_version": "dz_emotion_v1_clean_2800",
+        "features": "none",
+        "model": "MajorityBaseline",
+        "hyperparameters": "default",
+        "val_macro_f1": round(val_m["macro_f1"], 4),
+        "accuracy": round(test_m["accuracy"], 4),
+        "macro_f1": round(test_m["macro_f1"], 4),
+        "per_class_f1": json.dumps({k: round(v, 4) for k, v in test_m["per_class_f1"].items()}),
+        "random_seed": random_state,
+        "notes": f"Always predicts '{baseline.majority_class_}'",
+    })
+    logger.info("EXP-001 MajorityBaseline | Test Acc=%.4f | Macro F1=%.4f", test_m["accuracy"], test_m["macro_f1"])
+
+    # ── EXP-002: Logistic Regression (DT-44) ─────────────────────────────────
+    best_lr, best_lr_c, best_lr_val = None, 1.0, -1.0
+    for c_val in (0.1, 1.0, 5.0, 10.0):
+        lr = LogisticRegression(C=c_val, solver="lbfgs", max_iter=1000, random_state=random_state)
+        lr.fit(X_train_tfidf, y_train)
+        m = compute_metrics(y_val, lr.predict(X_val_tfidf), labels)
+        if m["macro_f1"] > best_lr_val:
+            best_lr_val = m["macro_f1"]
+            best_lr_c = c_val
+            best_lr = lr
+    _save_model(best_lr, os.path.join(models_dir, "logistic_regression.pkl"))
+    test_m = compute_metrics(y_test, best_lr.predict(X_test_tfidf), labels)
+    test_results["LogisticRegression"] = test_m
+    trained_models["LogisticRegression"] = (best_lr, "tfidf")
+    lr_top10 = _extract_lr_top_features(best_lr, tfidf_feature_names, top_k=10)
+    experiments.append({
+        "exp_id": "EXP-002",
+        "dataset_version": "dz_emotion_v1_clean_2800",
+        "features": "tfidf_10000_1_2gram",
+        "model": "LogisticRegression",
+        "hyperparameters": f"C={best_lr_c}, solver=lbfgs, max_iter=1000",
+        "val_macro_f1": round(best_lr_val, 4),
+        "accuracy": round(test_m["accuracy"], 4),
+        "macro_f1": round(test_m["macro_f1"], 4),
+        "per_class_f1": json.dumps({k: round(v, 4) for k, v in test_m["per_class_f1"].items()}),
+        "random_seed": random_state,
+        "notes": "Tuned C on val set; top-10 features extracted",
+    })
+    logger.info("EXP-002 LogisticRegression (C=%s) | Test Acc=%.4f | Macro F1=%.4f", best_lr_c, test_m["accuracy"], test_m["macro_f1"])
+
+    # ── EXP-003: Multinomial Naive Bayes (DT-46) ─────────────────────────────
+    best_nb, best_nb_alpha, best_nb_val = None, 1.0, -1.0
+    for alpha in (0.1, 0.5, 1.0):
+        nb = MultinomialNB(alpha=alpha)
+        nb.fit(X_train_tfidf, y_train)
+        m = compute_metrics(y_val, nb.predict(X_val_tfidf), labels)
+        if m["macro_f1"] > best_nb_val:
+            best_nb_val = m["macro_f1"]
+            best_nb_alpha = alpha
+            best_nb = nb
+    _save_model(best_nb, os.path.join(models_dir, "naive_bayes.pkl"))
+    test_m = compute_metrics(y_test, best_nb.predict(X_test_tfidf), labels)
+    test_results["MultinomialNB"] = test_m
+    trained_models["MultinomialNB"] = (best_nb, "tfidf")
+    experiments.append({
+        "exp_id": "EXP-003",
+        "dataset_version": "dz_emotion_v1_clean_2800",
+        "features": "tfidf_10000_1_2gram",
+        "model": "MultinomialNB",
+        "hyperparameters": f"alpha={best_nb_alpha}",
+        "val_macro_f1": round(best_nb_val, 4),
+        "accuracy": round(test_m["accuracy"], 4),
+        "macro_f1": round(test_m["macro_f1"], 4),
+        "per_class_f1": json.dumps({k: round(v, 4) for k, v in test_m["per_class_f1"].items()}),
+        "random_seed": random_state,
+        "notes": "TF-IDF only (non-negative requirement); tuned alpha",
+    })
+    logger.info("EXP-003 MultinomialNB (alpha=%s) | Test Acc=%.4f | Macro F1=%.4f", best_nb_alpha, test_m["accuracy"], test_m["macro_f1"])
+
+    # ── EXP-004: SVM Linear (DT-47) ──────────────────────────────────────────
+    best_svm_raw, best_svm_c, best_svm_val = None, 1.0, -1.0
+    for c_val in (0.01, 0.1, 1.0, 10.0):
+        svm = LinearSVC(C=c_val, max_iter=10000, random_state=random_state)
+        svm.fit(X_train_tfidf, y_train)
+        m = compute_metrics(y_val, svm.predict(X_val_tfidf), labels)
+        if m["macro_f1"] > best_svm_val:
+            best_svm_val = m["macro_f1"]
+            best_svm_c = c_val
+            best_svm_raw = svm
+    calibrated_svm = CalibratedClassifierCV(
+        LinearSVC(C=best_svm_c, max_iter=10000, random_state=random_state), cv=5
+    )
+    calibrated_svm.fit(X_train_tfidf, y_train)
+    _save_model(calibrated_svm, os.path.join(models_dir, "svm_linear.pkl"))
+    test_m = compute_metrics(y_test, calibrated_svm.predict(X_test_tfidf), labels)
+    test_results["LinearSVM"] = test_m
+    trained_models["LinearSVM"] = (calibrated_svm, "tfidf")
+    experiments.append({
+        "exp_id": "EXP-004",
+        "dataset_version": "dz_emotion_v1_clean_2800",
+        "features": "tfidf_10000_1_2gram",
+        "model": "LinearSVC_Calibrated",
+        "hyperparameters": f"C={best_svm_c}, max_iter=10000, cv=5",
+        "val_macro_f1": round(best_svm_val, 4),
+        "accuracy": round(test_m["accuracy"], 4),
+        "macro_f1": round(test_m["macro_f1"], 4),
+        "per_class_f1": json.dumps({k: round(v, 4) for k, v in test_m["per_class_f1"].items()}),
+        "random_seed": random_state,
+        "notes": "Tuned C on val set; CalibratedClassifierCV for probabilities",
+    })
+    logger.info("EXP-004 LinearSVM (C=%s) | Test Acc=%.4f | Macro F1=%.4f", best_svm_c, test_m["accuracy"], test_m["macro_f1"])
+
+    # ── EXP-005: Random Forest on Combined Features (DT-48) ──────────────────
+    rf = RandomForestClassifier(n_estimators=200, random_state=random_state, n_jobs=-1)
+    rf.fit(X_train_comb, y_train)
+    _save_model(rf, os.path.join(models_dir, "random_forest.pkl"))
+    val_m = compute_metrics(y_val, rf.predict(X_val_comb), labels)
+    test_m = compute_metrics(y_test, rf.predict(X_test_comb), labels)
+    test_results["RandomForest"] = test_m
+    trained_models["RandomForest"] = (rf, "combined")
+    rf_top_idx = np.argsort(rf.feature_importances_)[::-1][:20]
+    rf_top20 = [(all_feature_names[i], round(float(rf.feature_importances_[i]), 5)) for i in rf_top_idx]
+    experiments.append({
+        "exp_id": "EXP-005",
+        "dataset_version": "dz_emotion_v1_clean_2800",
+        "features": "tfidf+arsel+stylistic",
+        "model": "RandomForestClassifier",
+        "hyperparameters": "n_estimators=200",
+        "val_macro_f1": round(val_m["macro_f1"], 4),
+        "accuracy": round(test_m["accuracy"], 4),
+        "macro_f1": round(test_m["macro_f1"], 4),
+        "per_class_f1": json.dumps({k: round(v, 4) for k, v in test_m["per_class_f1"].items()}),
+        "random_seed": random_state,
+        "notes": "Combined features; Gini importance extracted",
+    })
+    logger.info("EXP-005 RandomForest | Test Acc=%.4f | Macro F1=%.4f", test_m["accuracy"], test_m["macro_f1"])
+
+    # ── EXP-006: Logistic Regression on Combined Features (Feature Ablation) ─
+    lr_comb = LogisticRegression(C=best_lr_c, solver="lbfgs", max_iter=1000, random_state=random_state)
+    lr_comb.fit(X_train_comb, y_train)
+    _save_model(lr_comb, os.path.join(models_dir, "logistic_regression_combined.pkl"))
+    val_m_comb = compute_metrics(y_val, lr_comb.predict(X_val_comb), labels)
+    test_m_comb = compute_metrics(y_test, lr_comb.predict(X_test_comb), labels)
+    test_results["LogisticRegression_Combined"] = test_m_comb
+    trained_models["LogisticRegression_Combined"] = (lr_comb, "combined")
+    experiments.append({
+        "exp_id": "EXP-006",
+        "dataset_version": "dz_emotion_v1_clean_2800",
+        "features": "tfidf+arsel+stylistic",
+        "model": "LogisticRegression_Combined",
+        "hyperparameters": f"C={best_lr_c}, solver=lbfgs, max_iter=1000",
+        "val_macro_f1": round(val_m_comb["macro_f1"], 4),
+        "accuracy": round(test_m_comb["accuracy"], 4),
+        "macro_f1": round(test_m_comb["macro_f1"], 4),
+        "per_class_f1": json.dumps({k: round(v, 4) for k, v in test_m_comb["per_class_f1"].items()}),
+        "random_seed": random_state,
+        "notes": "Feature ablation: TF-IDF vs TF-IDF+ArSEL+stylistic",
+    })
+    logger.info("EXP-006 LogisticRegression_Combined | Test Acc=%.4f | Macro F1=%.4f", test_m_comb["accuracy"], test_m_comb["macro_f1"])
+
+    # ── Model Selection (Select best by validation Macro F1) ─────────────────
+    best_exp = max(experiments, key=lambda e: e["val_macro_f1"])
+    winner_name = best_exp["model"].replace("LinearSVC_Calibrated", "LinearSVM").replace("RandomForestClassifier", "RandomForest")
+    winner_model, winner_feat_type = trained_models[winner_name]
+    _save_model(winner_model, os.path.join(models_dir, "best_model.pkl"))
+
+    # Write experiment log CSV
+    os.makedirs(os.path.dirname(exp_log_path), exist_ok=True)
+    fieldnames = list(experiments[0].keys())
+    with open(exp_log_path, "w", encoding="utf-8", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(experiments)
+
+    summary = {
+        "winner_exp_id": best_exp["exp_id"],
+        "winner_model": winner_name,
+        "winner_feature_set": winner_feat_type,
+        "winner_val_macro_f1": best_exp["val_macro_f1"],
+        "winner_test_macro_f1": best_exp["macro_f1"],
+        "winner_test_accuracy": best_exp["accuracy"],
+        "lr_top10_features_per_class": lr_top10,
+        "rf_top20_features": rf_top20,
+        "experiments": experiments,
+        "test_results": test_results,
+    }
+    with open(os.path.join(models_dir, "model_selection_summary.json"), "w", encoding="utf-8") as f:
+        json.dump(summary, f, indent=2, ensure_ascii=False)
+
+    logger.info(
+        "Model Selection Winner: %s (%s) | Val Macro F1=%.4f | Test Macro F1=%.4f",
+        winner_name,
+        best_exp["exp_id"],
+        best_exp["val_macro_f1"],
+        best_exp["macro_f1"],
+    )
+    return summary
+
+
+if __name__ == "__main__":
+    train_and_select_models()
