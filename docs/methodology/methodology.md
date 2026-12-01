@@ -334,3 +334,22 @@ The research question, scope boundaries, operational sub-questions, and evaluati
 5. **Russell, J. A.** (1980). *A Circumplex Model of Affect*. Journal of Personality and Social Psychology, 39(6), 1161–1178.
 6. **Mohammad, S. M., et al.** (2018). *SemEval-2018 Task 1: Affect in Tweets*. Proceedings of the 12th International Workshop on Semantic Evaluation (SemEval-2018).
 7. **Chapman, P., et al.** (2000). *CRISP-DM 1.0: Step-by-step data mining guide*. The CRISP-DM Consortium.
+
+
+---
+
+## 11. Empirical Modeling & Deployment Sign-Off (Post-Gate G5)
+
+Following Gate G5 (`docs/reports/mining_results_gate_g5.md`), all candidate models were trained on `data/processed/train.csv` (1,960 records), tuned on `val.csv` (420 records), and evaluated on `test.csv` (420 records):
+
+| Experiment | Model | Features | Test Accuracy | Test Macro F1 |
+|---|---|---|---:|---:|
+| EXP-001 | `MajorityBaseline` | none | 0.1714 | 0.0488 |
+| EXP-002 | `LogisticRegression` (`C=5.0`) | TF-IDF (1–2g) | 0.5190 | 0.5270 |
+| EXP-003 | `MultinomialNB` (`alpha=0.5`) | TF-IDF (1–2g) | **0.5405** | 0.5392 |
+| EXP-004 | `LinearSVC_Calibrated` (`C=1.0`) | TF-IDF (1–2g) | 0.5143 | 0.5153 |
+| EXP-005 | `RandomForestClassifier` (`n=200`) | TF-IDF + ArSEL + Stylistic | 0.4548 | 0.4601 |
+| **EXP-006** | **`LogisticRegression_Combined` (`C=5.0`)** | **TF-IDF + ArSEL + Stylistic** | 0.5357 | **0.5393** |
+
+- **Selected Production Model:** `LogisticRegression_Combined` (`models/best_model.pkl`), wrapped by `src/mining/predict.py` (`EmotionPredictor`) and served via FastAPI (`api/main.py`) and Streamlit (`dashboard/app.py`).
+- **Known Limitation Documented:** The GitHub-hosted ArSEL sample (`Husseinjd/ArSEL`) contains 186 unique lemmas, yielding 0.32% token coverage on Algerian Darija; nevertheless, combining ArSEL + stylistic features with TF-IDF improved Logistic Regression Test Macro F1 from `0.5270` to `0.5393`.
