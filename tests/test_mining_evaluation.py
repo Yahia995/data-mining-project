@@ -3,13 +3,18 @@
 import os
 import numpy as np
 
+from src.evaluation.error_analysis import (
+    categorize_error,
+    explain_prediction,
+    get_global_explanations,
+)
 from src.evaluation.evaluate import (
     compare_models,
     compute_metrics,
     generate_classification_report,
     plot_confusion_matrix,
 )
-from src.mining.train import MajorityBaseline
+from src.mining.baseline import MajorityBaseline
 
 
 def test_majority_baseline():
@@ -49,3 +54,24 @@ def test_plots_created(tmp_path):
         save_path=cmp_path,
     )
     assert os.path.exists(cmp_path)
+
+
+def test_explainability_and_error_categorization():
+    from sklearn.linear_model import LogisticRegression
+
+    X = np.array([[1.0, 0.0], [0.9, 0.1], [0.0, 1.0], [0.1, 0.9]])
+    y = np.array(["happy", "happy", "anger", "anger"])
+    clf = LogisticRegression().fit(X, y)
+
+    global_exp = get_global_explanations(clf, ["f_joy", "f_anger"], top_k=2)
+    assert "happy" in global_exp and "anger" in global_exp
+
+    local_exp = explain_prediction(clf, X[0], ["f_joy", "f_anger"], "happy", top_k=2)
+    assert len(local_exp) >= 1
+    assert local_exp[0][0] == "f_joy"
+
+    assert categorize_error("hi", "hi", 1, 0.5) == "short_text"
+    assert categorize_error("wallah c'est grave", "wallah cest grave this is long enough", 5, 0.5) == "dialect_or_arabizi_mixing"
+    assert categorize_error("هذا نص عربي طويل جدا", "هذا نص عربي طويل جدا", 1, 0.5) == "dialect_oov_sparse"
+    assert categorize_error("هذا نص عربي طويل جدا", "هذا نص عربي طويل جدا", 5, 0.05) == "emotion_ambiguity"
+
