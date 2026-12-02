@@ -32,6 +32,9 @@ _EMOJI_RE = re.compile(
 )
 
 
+CONFIDENCE_THRESHOLD: float = 0.5
+
+
 class EmotionPredictor:
     """End-to-end inference wrapper for Arabic Darija emotion detection."""
 
@@ -114,7 +117,7 @@ class EmotionPredictor:
         return {cls: (1.0 if cls == pred else 0.0) for cls in self.classes_}
 
     def predict_with_details(self, text: str, top_k: int = 5) -> Dict[str, Any]:
-        """Return emotion, confidence, probabilities, and top feature explanations."""
+        """Return emotion, confidence, uncertainty flag, probabilities, and top feature explanations."""
         X = self.extract_features(text)
         pred = str(self.model.predict(X)[0])
         if hasattr(self.model, "predict_proba"):
@@ -125,11 +128,13 @@ class EmotionPredictor:
             probs = {cls: (1.0 if cls == pred else 0.0) for cls in self.classes_}
             confidence = 1.0
 
+        uncertain = confidence < CONFIDENCE_THRESHOLD
         drivers = explain_prediction(self.model, X, self.feature_names, pred, top_k=top_k)
         return {
             "text": text,
             "emotion": pred,
             "confidence": confidence,
+            "uncertain": uncertain,
             "probabilities": probs,
             "top_features": [{"feature": f, "contribution": c} for f, c in drivers],
         }

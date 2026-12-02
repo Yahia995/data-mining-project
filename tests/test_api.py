@@ -23,6 +23,8 @@ def test_predict_endpoint_valid_arabic():
     data = resp.json()
     assert data["emotion"] in {"anger", "disgust", "fear", "happy", "sadness", "surprise"}
     assert 0.0 <= data["confidence"] <= 1.0
+    assert isinstance(data["uncertain"], bool)
+    assert data["uncertain"] is (data["confidence"] < 0.5)
     assert len(data["probabilities"]) == 6
     assert abs(sum(data["probabilities"].values()) - 1.0) < 0.02
     assert isinstance(data["top_features"], list)
@@ -59,3 +61,6 @@ def test_emotion_predictor_edge_cases():
     assert label in set(predictor.classes_)
     probs = predictor.predict_proba("C'est magnifique")
     assert len(probs) == 6
+    details = predictor.predict_with_details("كلمة غير معروفة")
+    assert "uncertain" in details
+    assert details["uncertain"] is (details["confidence"] < 0.5)
