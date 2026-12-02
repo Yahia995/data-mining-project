@@ -228,17 +228,18 @@ flowchart TD
 
 ## 📈 Results Summary
 
-> **⚠️ Results will be populated once model training and evaluation are complete (Cycle 3).**
+All models were trained on the stratified training split (`N = 1,960`), tuned on the validation split (`N = 420`), and evaluated on the held-out test split (`N = 420`) of the deduplicated `Dz-Emotion` dataset (`N = 2,800`, see [`docs/experiments/experiment_log.csv`](docs/experiments/experiment_log.csv)):
 
-| Model               | Accuracy | Macro F1 | Notes                     |
-|----------------------|----------|----------|---------------------------|
-| Majority Baseline    | ~16.7%   | —        | Lower bound (balanced)    |
-| Logistic Regression  | TBD      | TBD      | TF-IDF features           |
-| Naive Bayes          | TBD      | TBD      | TF-IDF features           |
-| Linear SVM           | TBD      | TBD      | TF-IDF features           |
-| Random Forest        | TBD      | TBD      | TF-IDF + lexicon + style  |
+| Exp ID | Model | Features | Test Accuracy | Test Macro F1 | Notes |
+|---|---|---|---:|---:|---|
+| EXP-001 | Majority Baseline | none | 17.14% | 0.0488 | Always predicts `happy` |
+| EXP-002 | Logistic Regression (`C=5.0`) | TF-IDF (1–2g) | 51.90% | 0.5270 | Strong linear baseline |
+| EXP-003 | Multinomial Naive Bayes (`alpha=0.5`) | TF-IDF (1–2g) | **54.05%** | 0.5392 | Competitive sparse baseline |
+| EXP-004 | Linear SVM (`C=1.0`, calibrated) | TF-IDF (1–2g) | 51.43% | 0.5153 | Calibrated probabilities |
+| EXP-005 | Random Forest (`n_estimators=200`) | TF-IDF + ArSEL + Stylistic | 45.48% | 0.4601 | Non-linear Gini importances |
+| **EXP-006** | **Logistic Regression Combined (`C=5.0`)** | **TF-IDF + ArSEL + Stylistic** | 53.57% | **0.5393** | **Selected best model (highest Val & Test Macro F1)** |
 
-> The best model will be selected based on **macro F1-score** and deployed via the API.
+> **Key Finding:** `LogisticRegression_Combined` is selected based on validation **Macro F1-score** (`0.5207`, Test Macro F1 `0.5393`) and deployed via the FastAPI service and Streamlit dashboard. See [`docs/reports/mining_results_gate_g5.md`](docs/reports/mining_results_gate_g5.md) for confusion matrix and error analysis details.
 
 ---
 
@@ -340,7 +341,7 @@ data-mining-project/
 
 ## 🚀 Running the Pipeline
 
-The entire data pipeline — from download to feature extraction — runs with a single command:
+The entire data mining pipeline — from download to model training — runs with a single command:
 
 ```bash
 python run_pipeline.py
@@ -350,11 +351,12 @@ This will execute, in order:
 
 1. **Ingestion** — Download Dz-Emotion from HuggingFace → `data/raw/`
 2. **Validation** — Validate raw data against the data contract
-3. **Cleaning** — Arabic text normalization → `data/processed/dz_emotion_clean.csv`
+3. **Cleaning** — Arabic text normalization → `data/processed/dz_emotion_processed.csv`
 4. **Splitting** — Stratified 70/15/15 split → `data/processed/{train,val,test}.csv`
-5. **Feature Engineering** — TF-IDF + ArSEL lexicon + stylistic features
+5. **Feature Engineering** — TF-IDF + ArSEL lexicon + stylistic features → `data/processed/features/`
+6. **Model Training & Selection** — Train 5 classical classifiers + baseline and serialize `models/best_model.pkl` (pass `--skip-train` to stop after Step 5)
 
-> **Reproducibility:** Running this command from a clean clone produces identical results. All random seeds are fixed.
+> **Reproducibility:** Running this command from a clean clone produces identical results in under 30 seconds. All random seeds are fixed (`random_state=42`).
 
 ---
 

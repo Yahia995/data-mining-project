@@ -75,7 +75,12 @@ def plot_confusion_matrix(
     cm = confusion_matrix(y_true, y_pred, labels=labels)
     if normalize:
         row_sums = cm.sum(axis=1, keepdims=True)
-        cm_plot = np.divide(cm.astype(float), row_sums, where=row_sums != 0)
+        cm_plot = np.divide(
+            cm.astype(float),
+            row_sums,
+            out=np.zeros_like(cm, dtype=float),
+            where=row_sums != 0,
+        )
         fmt = ".2f"
     else:
         cm_plot = cm

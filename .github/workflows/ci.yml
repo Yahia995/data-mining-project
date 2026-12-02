@@ -2,7 +2,7 @@ name: Continuous Integration
 
 on:
   push:
-    branches: [ main, master, "feature/**", "fix/**" ]
+    branches: [ main, master, "feature/**", "fix/**", "Yahia995/**" ]
   pull_request:
     branches: [ main, master ]
 
@@ -35,17 +35,21 @@ jobs:
         run: |
           python -m src.validation.validate --csv-path data/raw/dz_emotion_raw.csv
 
-      - name: Run End-to-End Data Pipeline
+      - name: Run End-to-End Data & Modeling Pipeline
         run: |
           python run_pipeline.py
-          ls -la data/processed/
+          ls -la data/processed/ data/processed/features/ models/
 
-      - name: Verify Split Files Exist
+      - name: Verify Split, Feature & Model Artifacts Exist
         run: |
           test -f data/processed/train.csv
           test -f data/processed/val.csv
           test -f data/processed/test.csv
           test -f data/processed/dz_emotion_processed.csv
+          test -f data/processed/features/feature_metadata.json
+          test -f models/best_model.pkl
+          test -f models/tfidf_vectorizer.pkl
+          test -f models/stylistic_scaler.pkl
 
       - name: Run Test Suite
         env:
