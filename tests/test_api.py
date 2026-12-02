@@ -1,5 +1,7 @@
 """API and EmotionPredictor integration tests (DT-8, DT-10, DT-13, DT-16, DT-40, DT-41)."""
 
+import io
+import pandas as pd
 from fastapi.testclient import TestClient
 
 from api.main import app
@@ -51,6 +53,38 @@ def test_analyze_endpoint_batch():
 
 def test_analyze_endpoint_over_limit_returns_422():
     resp = client.post("/analyze", json={"texts": ["مرحبا"] * 101})
+    assert resp.status_code == 422
+
+
+def test_predict_batch_csv_valid():
+    csv_bytes = "text\nراني فرحان بزاف اليوم\nراني خايف من الامتحان\n".encode("utf-8")
+    resp = client.post(
+        "/predict/batch",
+        files={"file": ("sample.csv", io.BytesIO(csv_bytes), "text/csv")},
+    )
+    assert resp.status_code == 200
+    assert "text/csv" in resp.headers["content-type"]
+    result_df = pd.read_csv(io.StringIO(resp.text))
+    assert list(result_df.columns) == ["text", "emotion", "confidence", "uncertain"]
+    assert len(result_df) == 2
+
+
+def test_predict_batch_csv_missing_text_column_returns_422():
+    csv_bytes = "content\nمرحبا\n".encode("utf-8")
+    resp = client.post(
+        "/predict/batch",
+        files={"file": ("bad.csv", io.BytesIO(csv_bytes), "text/csv")},
+    )
+    assert resp.status_code == 422
+
+
+def test_predict_batch_csv_over_limit_returns_422():
+    rows = "\n".join(["مرحبا"] * 1001)
+    csv_bytes = f"text\n{rows}\n".encode("utf-8")
+    resp = client.post(
+        "/predict/batch",
+        files={"file": ("too_many.csv", io.BytesIO(csv_bytes), "text/csv")},
+    )
     assert resp.status_code == 422
 
 
