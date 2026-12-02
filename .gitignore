@@ -28,3 +28,9 @@ htmlcov/
 
 .DS_Store
 Thumbs.db
+
+# Phase 1 deliverables: dataset copies and build artifacts stay local
+deliverables/phase1/raw_data/*.csv
+deliverables/phase1/processed_data/*.csv
+deliverables/*.zip
+deliverables/_build/

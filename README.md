@@ -55,9 +55,9 @@ Before constructing the pipeline, candidate corpora were formally evaluated acro
 | **Source**      | [HuggingFace Hub](https://huggingface.co/datasets/Houdna-khilouf/Dz-Emotion) (`Houdna-khilouf/Dz-Emotion`) |
 | **Authors**     | Houdna Khilouf et al.                               |
 | **Language**    | Algerian Darija (Arabic dialect)                     |
-| **Size**        | 6,000 labeled samples                                |
+| **Size**        | 6,000 rows advertised; **2,800 unique** after removing 3,199 exact duplicates and 1 null (see [Data Quality Report](docs/reports/data_quality_report.md)) |
 | **Emotions**    | 6 Ekman emotions — Anger, Disgust, Fear, Happiness, Sadness, Surprise |
-| **Balance**     | Perfectly balanced (1,000 samples per class)         |
+| **Balance**     | Advertised as 1,000 per class; after deduplication still near-balanced (444–481 per class) |
 | **License**     | Academic / research use (no explicit open-source license on HuggingFace) |
 
 > **Note:** The raw dataset is **not** committed to the repository. It is downloaded programmatically via the ingestion script.
@@ -127,7 +127,7 @@ The system is designed with a clear separation between an automated, reproducibl
 flowchart TD
     %% External Data Sources
     subgraph SOURCES["Data Sources & External Assets"]
-        HF["HuggingFace Hub: Houdna-khilouf/Dz-Emotion (6,000 samples)"]
+        HF["HuggingFace Hub: Houdna-khilouf/Dz-Emotion (6,000 rows → 2,800 unique)"]
         ARSEL["ArSEL Emotion Lexicon: 32,000+ Arabic Lemmas"]
     end
 
@@ -380,7 +380,7 @@ uvicorn api.main:app --host 0.0.0.0 --port 8000
 ```bash
 curl -X POST http://localhost:8000/predict \
   -H "Content-Type: application/json" \
-  -d '{"text": "أنا فرحان بزاف اليوم"}'
+  -d '{"text": "الحمد لله فرحت بزاف"}'
 ```
 
 ### Streamlit Dashboard
