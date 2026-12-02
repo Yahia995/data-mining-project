@@ -27,6 +27,7 @@ class PredictionResponse(BaseModel):
     text: str
     emotion: str
     confidence: float
+    uncertain: bool = Field(default=False, description="True when confidence < 0.5")
     probabilities: Dict[str, float]
     top_features: List[FeatureContribution] = []
 

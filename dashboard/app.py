@@ -66,6 +66,11 @@ with tab_predict:
             with col1:
                 st.metric("Predicted Emotion", res["emotion"].upper())
                 st.metric("Confidence", f"{res['confidence'] * 100:.1f}%")
+                st.progress(min(max(float(res["confidence"]), 0.0), 1.0))
+                if res.get("uncertain"):
+                    st.warning("⚠️ Uncertain prediction (confidence < 50%) — flagged for human review.")
+                else:
+                    st.success("✅ Confident prediction (confidence ≥ 50%).")
                 if res["top_features"]:
                     st.markdown("**Top Feature Drivers:**")
                     for feat in res["top_features"]:
