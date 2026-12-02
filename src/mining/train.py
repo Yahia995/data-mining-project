@@ -264,13 +264,21 @@ def train_and_select_models(
     winner_model, winner_feat_type = trained_models[winner_name]
     _save_model(winner_model, os.path.join(models_dir, "best_model.pkl"))
 
-    # Write experiment log CSV
+    # Write experiment log CSV (preserve any additional experiments like EXP-007+)
     os.makedirs(os.path.dirname(exp_log_path), exist_ok=True)
     fieldnames = list(experiments[0].keys())
+    classical_ids = {exp["exp_id"] for exp in experiments}
+    extra_rows: List[Dict[str, Any]] = []
+    if os.path.exists(exp_log_path):
+        with open(exp_log_path, "r", encoding="utf-8", newline="") as f:
+            for row in csv.DictReader(f):
+                if row.get("exp_id") not in classical_ids:
+                    extra_rows.append(row)
+
     with open(exp_log_path, "w", encoding="utf-8", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=fieldnames)
+        writer = csv.DictWriter(f, fieldnames=fieldnames, lineterminator="\n")
         writer.writeheader()
-        writer.writerows(experiments)
+        writer.writerows(experiments + extra_rows)
 
     summary = {
         "winner_exp_id": best_exp["exp_id"],
