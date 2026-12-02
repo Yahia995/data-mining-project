@@ -15,6 +15,7 @@ pyarrow==17.0.0
 # BACKEND & INTERACTIVE FRONTEND APIS
 fastapi==0.115.0
 uvicorn==0.30.6
+python-multipart==0.0.20
 streamlit==1.39.0
 
 # DEVELOPMENT, NOTEBOOKS, & TESTING

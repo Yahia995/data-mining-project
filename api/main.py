@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import io
 from collections import Counter
 from contextlib import asynccontextmanager
 from typing import Optional
 
-from fastapi import FastAPI, HTTPException
+import pandas as pd
+from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.responses import Response
 
 from api.schemas import AnalyzeRequest, AnalyzeResponse, PredictionRequest, PredictionResponse
 from src.mining.predict import EmotionPredictor
+
+MAX_BATCH_CSV_ROWS = 1000
 
 _predictor: Optional[EmotionPredictor] = None
 
@@ -48,6 +53,51 @@ def predict(request: PredictionRequest) -> PredictionResponse:
     predictor = get_predictor()
     result = predictor.predict_with_details(request.text)
     return PredictionResponse(**result)
+
+
+@app.post("/predict/batch")
+async def predict_batch_csv(file: UploadFile = File(...)) -> Response:
+    """Accept a CSV file with a 'text' column (max 1,000 rows) and return predictions as CSV."""
+    raw_bytes = await file.read()
+    if not raw_bytes.strip():
+        raise HTTPException(status_code=422, detail="Uploaded CSV file is empty.")
+
+    try:
+        df = pd.read_csv(io.BytesIO(raw_bytes))
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"Invalid CSV file: {exc}") from exc
+
+    if "text" not in df.columns:
+        raise HTTPException(status_code=422, detail="CSV must contain a 'text' column.")
+
+    texts = [str(t).strip() for t in df["text"].fillna("").tolist() if str(t).strip()]
+    if not texts:
+        raise HTTPException(status_code=422, detail="No non-empty text rows found in CSV.")
+    if len(texts) > MAX_BATCH_CSV_ROWS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Maximum {MAX_BATCH_CSV_ROWS} rows supported per batch CSV upload.",
+        )
+
+    predictor = get_predictor()
+    results = predictor.predict_batch(texts)
+    out_df = pd.DataFrame(
+        [
+            {
+                "text": r["text"],
+                "emotion": r["emotion"],
+                "confidence": r["confidence"],
+                "uncertain": r["uncertain"],
+            }
+            for r in results
+        ]
+    )
+    csv_payload = out_df.to_csv(index=False)
+    return Response(
+        content=csv_payload,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="predictions.csv"'},
+    )
 
 
 @app.post("/analyze", response_model=AnalyzeResponse)

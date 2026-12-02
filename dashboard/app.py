@@ -17,6 +17,7 @@ import sys
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
+import matplotlib.pyplot as plt
 import pandas as pd
 import streamlit as st
 
@@ -83,15 +84,32 @@ with tab_predict:
 
 with tab_batch:
     st.subheader("Batch Emotion Distribution Analysis")
-    batch_input = st.text_area(
-        "Paste multiple texts (one per line, max 100):",
-        value="راني فرحان بزاف اليوم\nراني خايف من الامتحان\nوالله عيب عليكم هذا الشي",
-        height=150,
-    )
+    input_mode = st.radio("Input method:", ["Paste texts", "Upload CSV"], horizontal=True)
+    lines: list[str] = []
+
+    if input_mode == "Paste texts":
+        batch_input = st.text_area(
+            "Paste multiple texts (one per line, max 1,000):",
+            value="راني فرحان بزاف اليوم\nراني خايف من الامتحان\nوالله عيب عليكم هذا الشي",
+            height=150,
+        )
+        lines = [ln.strip() for ln in batch_input.splitlines() if ln.strip()][:1000]
+    else:
+        uploaded_csv = st.file_uploader("Upload a CSV file with a `text` column (max 1,000 rows):", type=["csv"])
+        if uploaded_csv is not None:
+            try:
+                uploaded_df = pd.read_csv(uploaded_csv)
+                if "text" not in uploaded_df.columns:
+                    st.error("Uploaded CSV must contain a `text` column.")
+                else:
+                    lines = [str(t).strip() for t in uploaded_df["text"].fillna("").tolist() if str(t).strip()][:1000]
+                    st.info(f"Loaded {len(lines)} non-empty text rows from CSV.")
+            except Exception as exc:
+                st.error(f"Could not read CSV file: {exc}")
+
     if st.button("Analyze Batch"):
-        lines = [ln.strip() for ln in batch_input.splitlines() if ln.strip()][:100]
         if not lines:
-            st.warning("Provide at least one non-empty line.")
+            st.warning("Provide at least one non-empty text.")
         else:
             results = predictor.predict_batch(lines)
             out_df = pd.DataFrame([
@@ -99,17 +117,29 @@ with tab_batch:
                     "text": r["text"],
                     "emotion": r["emotion"],
                     "confidence": r["confidence"],
+                    "uncertain": r["uncertain"],
                 }
                 for r in results
             ])
             dist = out_df["emotion"].value_counts()
             c1, c2 = st.columns([1, 1])
             with c1:
-                st.markdown("**Emotion Distribution**")
+                st.markdown("**Emotion Distribution (Counts)**")
                 st.bar_chart(dist)
+                fig, ax = plt.subplots(figsize=(5, 4))
+                ax.pie(dist.values, labels=dist.index, autopct="%1.1f%%", startangle=90)
+                ax.set_title("Emotion Share")
+                st.pyplot(fig)
+                plt.close(fig)
             with c2:
                 st.markdown("**Predictions Table**")
                 st.dataframe(out_df, use_container_width=True)
+                st.download_button(
+                    label="⬇️ Download Predictions CSV",
+                    data=out_df.to_csv(index=False).encode("utf-8"),
+                    file_name="predictions.csv",
+                    mime="text/csv",
+                )
 
 with tab_eval:
     st.subheader("Model Comparison & Error Analysis")
