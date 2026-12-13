@@ -28,6 +28,8 @@ from sklearn.calibration import CalibratedClassifierCV
 from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import RandomForestClassifier, StackingClassifier
 from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import GridSearchCV
+from sklearn.multiclass import OneVsOneClassifier, OneVsRestClassifier
 from sklearn.naive_bayes import MultinomialNB
 from sklearn.pipeline import Pipeline
 from sklearn.svm import LinearSVC
@@ -333,6 +335,88 @@ def train_and_select_models(
         val_m_stack["macro_f1"],
         test_m_stack["accuracy"],
         test_m_stack["macro_f1"],
+    )
+
+    # ── EXP-008 & EXP-009: OvR vs OvO Ablation with GridSearchCV (Phase 2) ───
+    ovr_ovo_param_grid = {
+        "estimator__C": [0.1, 1.0, 5.0, 10.0],
+        "estimator__class_weight": [None, "balanced"],
+    }
+
+    ovr_gs = GridSearchCV(
+        OneVsRestClassifier(LogisticRegression(max_iter=2000, random_state=random_state)),
+        param_grid=ovr_ovo_param_grid,
+        scoring="f1_macro",
+        cv=5,
+        n_jobs=-1,
+    )
+    ovr_gs.fit(X_train_comb, y_train)
+    ovr_best = ovr_gs.best_estimator_
+    _save_model(ovr_best, os.path.join(models_dir, "ovr_best.pkl"))
+    val_m_ovr = compute_metrics(y_val, ovr_best.predict(X_val_comb), labels)
+    test_m_ovr = compute_metrics(y_test, ovr_best.predict(X_test_comb), labels)
+    ovr_delta = test_m_ovr["macro_f1"] - test_m_comb["macro_f1"]
+    test_results["OvR_Best"] = test_m_ovr
+    trained_models["OvR_Best"] = (ovr_best, "combined")
+    experiments.append({
+        "exp_id": "EXP-008",
+        "dataset_version": "dz_emotion_v1_clean_2800",
+        "features": "tfidf+arsel+stylistic",
+        "model": "OvR_Best",
+        "hyperparameters": f"C={ovr_gs.best_params_['estimator__C']}, class_weight={ovr_gs.best_params_['estimator__class_weight']}, cv=5 (cv_f1={ovr_gs.best_score_:.4f})",
+        "val_macro_f1": round(val_m_ovr["macro_f1"], 4),
+        "accuracy": round(test_m_ovr["accuracy"], 4),
+        "macro_f1": round(test_m_ovr["macro_f1"], 4),
+        "per_class_f1": json.dumps({k: round(v, 4) for k, v in test_m_ovr["per_class_f1"].items()}),
+        "random_seed": random_state,
+        "notes": f"Phase 2 GridSearchCV OneVsRest ablation; delta vs EXP-006 Macro F1 = {ovr_delta:+.4f}",
+    })
+    logger.info(
+        "EXP-008 OvR_Best (%s) | CV F1=%.4f | Val F1=%.4f | Test Acc=%.4f | Macro F1=%.4f (delta vs EXP-006: %+.4f)",
+        ovr_gs.best_params_,
+        ovr_gs.best_score_,
+        val_m_ovr["macro_f1"],
+        test_m_ovr["accuracy"],
+        test_m_ovr["macro_f1"],
+        ovr_delta,
+    )
+
+    ovo_gs = GridSearchCV(
+        OneVsOneClassifier(LogisticRegression(max_iter=2000, random_state=random_state)),
+        param_grid=ovr_ovo_param_grid,
+        scoring="f1_macro",
+        cv=5,
+        n_jobs=-1,
+    )
+    ovo_gs.fit(X_train_comb, y_train)
+    ovo_best = ovo_gs.best_estimator_
+    _save_model(ovo_best, os.path.join(models_dir, "ovo_best.pkl"))
+    val_m_ovo = compute_metrics(y_val, ovo_best.predict(X_val_comb), labels)
+    test_m_ovo = compute_metrics(y_test, ovo_best.predict(X_test_comb), labels)
+    ovo_delta = test_m_ovo["macro_f1"] - test_m_comb["macro_f1"]
+    test_results["OvO_Best"] = test_m_ovo
+    trained_models["OvO_Best"] = (ovo_best, "combined")
+    experiments.append({
+        "exp_id": "EXP-009",
+        "dataset_version": "dz_emotion_v1_clean_2800",
+        "features": "tfidf+arsel+stylistic",
+        "model": "OvO_Best",
+        "hyperparameters": f"C={ovo_gs.best_params_['estimator__C']}, class_weight={ovo_gs.best_params_['estimator__class_weight']}, cv=5 (cv_f1={ovo_gs.best_score_:.4f})",
+        "val_macro_f1": round(val_m_ovo["macro_f1"], 4),
+        "accuracy": round(test_m_ovo["accuracy"], 4),
+        "macro_f1": round(test_m_ovo["macro_f1"], 4),
+        "per_class_f1": json.dumps({k: round(v, 4) for k, v in test_m_ovo["per_class_f1"].items()}),
+        "random_seed": random_state,
+        "notes": f"Phase 2 GridSearchCV OneVsOne ablation; delta vs EXP-006 Macro F1 = {ovo_delta:+.4f}",
+    })
+    logger.info(
+        "EXP-009 OvO_Best (%s) | CV F1=%.4f | Val F1=%.4f | Test Acc=%.4f | Macro F1=%.4f (delta vs EXP-006: %+.4f)",
+        ovo_gs.best_params_,
+        ovo_gs.best_score_,
+        val_m_ovo["macro_f1"],
+        test_m_ovo["accuracy"],
+        test_m_ovo["macro_f1"],
+        ovo_delta,
     )
 
     # ── Model Selection (Select best by validation Macro F1) ─────────────────
