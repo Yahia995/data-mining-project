@@ -26,6 +26,8 @@ from src.config import (
     TRANSFORMER_STACKING_META_PATH,
 )
 
+from src.preprocessing.arabic_cleaner import normalize_arabic_text
+
 EMOTION_LABELS: List[str] = ["anger", "disgust", "fear", "happy", "sadness", "surprise"]
 
 
