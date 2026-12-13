@@ -12,6 +12,11 @@ nltk==3.9.1
 datasets==3.0.1
 pyarrow==17.0.0
 
+# TRANSFORMERS & DEEP LEARNING
+torch==2.6.0
+transformers==4.57.6
+accelerate==1.5.2
+
 # BACKEND & INTERACTIVE FRONTEND APIS
 fastapi==0.115.0
 uvicorn==0.30.6
