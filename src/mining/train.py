@@ -25,9 +25,11 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 from scipy.sparse import load_npz
 from sklearn.calibration import CalibratedClassifierCV
-from sklearn.ensemble import RandomForestClassifier
+from sklearn.compose import ColumnTransformer
+from sklearn.ensemble import RandomForestClassifier, StackingClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.naive_bayes import MultinomialNB
+from sklearn.pipeline import Pipeline
 from sklearn.svm import LinearSVC
 
 from src.evaluation.evaluate import compute_metrics
@@ -257,6 +259,81 @@ def train_and_select_models(
         "notes": "Feature ablation: TF-IDF vs TF-IDF+ArSEL+stylistic",
     })
     logger.info("EXP-006 LogisticRegression_Combined | Test Acc=%.4f | Macro F1=%.4f", test_m_comb["accuracy"], test_m_comb["macro_f1"])
+
+    # ── EXP-007: Stacking Ensemble (Phase 1) ─────────────────────────────────
+    tfidf_dim = meta["tfidf_dim"]
+    stacking_clf = StackingClassifier(
+        estimators=[
+            (
+                "lr_combined",
+                CalibratedClassifierCV(
+                    LogisticRegression(C=5.0, max_iter=2000, random_state=random_state),
+                    cv=3,
+                ),
+            ),
+            (
+                "nb_tfidf",
+                Pipeline([
+                    (
+                        "tfidf_slice",
+                        ColumnTransformer(
+                            [("tfidf", "passthrough", slice(0, tfidf_dim))],
+                            remainder="drop",
+                        ),
+                    ),
+                    ("nb", MultinomialNB(alpha=0.5)),
+                ]),
+            ),
+            (
+                "svc_tfidf",
+                Pipeline([
+                    (
+                        "tfidf_slice",
+                        ColumnTransformer(
+                            [("tfidf", "passthrough", slice(0, tfidf_dim))],
+                            remainder="drop",
+                        ),
+                    ),
+                    (
+                        "svc",
+                        CalibratedClassifierCV(
+                            LinearSVC(C=1.0, max_iter=3000, random_state=random_state),
+                            cv=3,
+                        ),
+                    ),
+                ]),
+            ),
+        ],
+        final_estimator=LogisticRegression(C=1.0, max_iter=1000, random_state=random_state),
+        stack_method="predict_proba",
+        cv=5,
+        n_jobs=-1,
+    )
+    stacking_clf.fit(X_train_comb, y_train)
+    _save_model(stacking_clf, os.path.join(models_dir, "stacking_ensemble.pkl"))
+    val_m_stack = compute_metrics(y_val, stacking_clf.predict(X_val_comb), labels)
+    test_m_stack = compute_metrics(y_test, stacking_clf.predict(X_test_comb), labels)
+    test_results["StackingEnsemble"] = test_m_stack
+    trained_models["StackingEnsemble"] = (stacking_clf, "combined")
+    experiments.append({
+        "exp_id": "EXP-007",
+        "dataset_version": "dz_emotion_v1_clean_2800",
+        "features": "tfidf+arsel+stylistic",
+        "model": "StackingEnsemble",
+        "hyperparameters": "base=[CalibratedLR(C=5.0,cv=3), MNB(alpha=0.5), CalibratedLinearSVC(C=1.0,cv=3)], meta=LR(C=1.0), cv=5",
+        "val_macro_f1": round(val_m_stack["macro_f1"], 4),
+        "accuracy": round(test_m_stack["accuracy"], 4),
+        "macro_f1": round(test_m_stack["macro_f1"], 4),
+        "per_class_f1": json.dumps({k: round(v, 4) for k, v in test_m_stack["per_class_f1"].items()}),
+        "random_seed": random_state,
+        "notes": "Phase 1 StackingClassifier (predict_proba, cv=5) combining LR_comb + MNB_tfidf + LinearSVC_tfidf",
+    })
+    logger.info(
+        "EXP-007 StackingEnsemble | Val Macro F1=%.4f | Test Acc=%.4f | Macro F1=%.4f",
+        val_m_stack["macro_f1"],
+        test_m_stack["accuracy"],
+        test_m_stack["macro_f1"],
+    )
 
     # ── Model Selection (Select best by validation Macro F1) ─────────────────
     best_exp = max(experiments, key=lambda e: e["val_macro_f1"])
