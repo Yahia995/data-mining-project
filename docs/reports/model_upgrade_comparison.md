@@ -44,7 +44,8 @@
 - **Conclusion:** Class imbalance is minimal (`311–337` training samples per class) and is not what limits `anger`/`disgust` performance; the bottleneck in classical ML is bag-of-words lexical sparsity and Algerian Darija morphological variation.
 
 ### Phase 4 — Transformer Fine-Tuning (`EXP-011`)
-- **Setup:** `UBC-NLP/MARBERTv2` (`num_labels=6`, `max_length=128`, `epochs=5`, `batch_size=16`, `fp16=True`, `eval_strategy='epoch'`, `load_best_model_at_end=True`, `metric_for_best_model='f1_macro'`), sweeping learning rates `{2e-5, 3e-5, 5e-5}` (`val_macro_f1`: `0.7486`, `0.7419`, **`0.7544`**).
+- **Setup:** `UBC-NLP/MARBERTv2` (`num_labels=6`, `max_length=128`, `epochs=5`, `batch_size=16`, `fp16=True`, `eval_strategy='epoch'`, `load_best_model_at_end=True`, `metric_for_best_model='f1_macro'`). Initial LR sweep `{2e-5, 3e-5, 5e-5}` selected **`lr=5e-5`** (`val_macro_f1` `0.7544`).
+- **Accuracy-focused ablation:** A finer LR grid `{3e-5, 4e-5, 5e-5, 6e-5}` combined with **balanced class weights** (computed from the training distribution to boost minority emotions anger/disgust) was also tried (`EXP-012` to `EXP-015`). None beat the non-weighted `lr=5e-5` run — best class-weighted val was `0.7508` (lr=3e-5) vs `0.7544` — confirming class imbalance is not the limiter and that the original `lr=5e-5` non-weighted setup is optimal.
 - **Result:** Test Accuracy jumps to **`71.43%`** (`+17.86 pp` over `EXP-006`) and Test Macro F1 jumps to **`0.7162`** (`+0.1769` over `EXP-006`), with substantial gains across every emotion class (`happy` `0.8592`, `fear` `0.8261`, `surprise` `0.7826`, `sadness` `0.7669`, `anger` `0.5584`, `disgust` `0.5037`).
 
 ---

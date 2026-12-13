@@ -1,13 +1,16 @@
-"""Fine-tune MARBERTv2 (fallback: DarijaBERT) for Algerian Darija emotion detection.
+"""Fine-tune MARBERTv2 / DarijaBERT for Algerian Darija emotion detection.
 
-Phase 4 upgrade:
-- Loads UBC-NLP/MARBERTv2 (fallback: SI2M-Lab/DarijaBERT) with num_labels=6
-- Reads data/processed/{train,val,test}.csv (text_clean, emotion)
-- Tokenizes with max_length=128 and sweeps learning rates {2e-5, 3e-5, 5e-5}
+Phase 4 upgrade (accuracy-focused):
+- Tries UBC-NLP/MARBERTv2 (primary) and SI2M-Lab/DarijaBERT (fallback), keeps the best.
+- Reads data/processed/{train,val,test}.csv (text_clean, emotion).
+- Tokenizes with max_length=128 and sweeps a finer learning-rate grid
+  {3e-5, 4e-5, 5e-5, 6e-5}.
+- Applies balanced class weights (computed from train distribution) so minority
+  emotions (anger, disgust) get a stronger gradient signal.
 - Uses HuggingFace Trainer with eval_strategy="epoch", save_strategy="epoch",
-  load_best_model_at_end=True, metric_for_best_model="f1_macro"
-- Saves best checkpoint to models/marbertv2_best/ and logs EXP-011 to
-  docs/experiments/experiment_log.csv
+  load_best_model_at_end=True, metric_for_best_model="f1_macro".
+- Saves the best checkpoint to models/marbertv2_best/ and logs each run to
+  docs/experiments/experiment_log.csv (EXP-012 / EXP-013 / ...).
 
 Usage
 -----
@@ -23,13 +26,15 @@ import logging
 import os
 import random
 import shutil
-from typing import Any, Dict, List, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
 import torch
+import torch.nn as nn
 from datasets import Dataset
 from sklearn.metrics import accuracy_score, f1_score
+from sklearn.utils.class_weight import compute_class_weight
 from transformers import (
     AutoModelForSequenceClassification,
     AutoTokenizer,
@@ -50,7 +55,9 @@ logger = logging.getLogger(__name__)
 
 PRIMARY_MODEL = "UBC-NLP/MARBERTv2"
 FALLBACK_MODEL = "SI2M-Lab/DarijaBERT"
-DEFAULT_LRS: Tuple[float, ...] = (2e-5, 3e-5, 5e-5)
+DEFAULT_LRS: Tuple[float, ...] = (3e-5, 4e-5, 5e-5, 6e-5)
+DEFAULT_EPOCHS = 5
+DEFAULT_MAX_LENGTH = 128
 
 
 def set_all_seeds(seed: int = 42) -> None:
@@ -64,18 +71,21 @@ def set_all_seeds(seed: int = 42) -> None:
 
 
 def _load_tokenizer_and_model_name(
-    primary_model: str = PRIMARY_MODEL,
-    fallback_model: str = FALLBACK_MODEL,
+    model_names: Sequence[str],
 ) -> Tuple[Any, str]:
-    """Load tokenizer for primary model, falling back to DarijaBERT if unavailable."""
-    for candidate in (primary_model, fallback_model):
+    """Load tokenizer for the first available candidate model name."""
+    last_exc: Optional[Exception] = None
+    for candidate in model_names:
         try:
             logger.info("Loading tokenizer for %s...", candidate)
             tokenizer = AutoTokenizer.from_pretrained(candidate)
             return tokenizer, candidate
         except Exception as exc:
-            logger.warning("Failed to load %s (%s). Trying fallback...", candidate, exc)
-    raise RuntimeError(f"Could not load either {primary_model} or {fallback_model}.")
+            last_exc = exc
+            logger.warning("Failed to load %s (%s). Trying next...", candidate, exc)
+    raise RuntimeError(
+        f"Could not load any candidate model ({list(model_names)}). Last error: {last_exc}"
+    )
 
 
 def _prepare_hf_dataset(
@@ -120,19 +130,51 @@ def _upsert_experiment_log(exp_log_path: str, new_row: Dict[str, Any]) -> None:
         writer.writerows(rows)
 
 
+class WeightedLossTrainer(Trainer):
+    """Trainer that applies balanced class weights to the cross-entropy loss."""
+
+    def __init__(self, class_weights: Optional[torch.Tensor] = None, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.class_weights = class_weights
+        self._weighted_loss_fn: Optional[nn.CrossEntropyLoss] = None
+        if class_weights is not None:
+            self._weighted_loss_fn = nn.CrossEntropyLoss(weight=class_weights)
+
+    def compute_loss(
+        self,
+        model: Any,
+        inputs: Dict[str, Any],
+        return_outputs: bool = False,
+        num_items_in_batch: Optional[int] = None,
+    ) -> Any:
+        labels = inputs.get("labels")
+        outputs = model(**inputs)
+        logits = outputs.logits
+        if self._weighted_loss_fn is not None and labels is not None:
+            weight = self._weighted_loss_fn.weight
+            if weight is not None and weight.device != logits.device:
+                self._weighted_loss_fn.weight = weight.to(logits.device)
+            loss = self._weighted_loss_fn(
+                logits.view(-1, logits.shape[-1]), labels.view(-1)
+            )
+        else:
+            loss = outputs.loss
+        return (loss, outputs) if return_outputs else loss
+
+
 def finetune_transformer(
     processed_dir: str = "data/processed",
     output_dir: str = "models/marbertv2_best",
     exp_log_path: str = "docs/experiments/experiment_log.csv",
-    primary_model: str = PRIMARY_MODEL,
-    fallback_model: str = FALLBACK_MODEL,
+    model_names: Sequence[str] = (PRIMARY_MODEL, FALLBACK_MODEL),
     learning_rates: Sequence[float] = DEFAULT_LRS,
-    epochs: int = 5,
-    max_length: int = 128,
+    epochs: int = DEFAULT_EPOCHS,
+    max_length: int = DEFAULT_MAX_LENGTH,
     batch_size: int | None = None,
     random_state: int = 42,
+    use_class_weights: bool = True,
 ) -> Dict[str, Any]:
-    """Fine-tune MARBERTv2 (or DarijaBERT fallback) and evaluate on the held-out test set."""
+    """Fine-tune transformer model(s) and evaluate on the held-out test set."""
     set_all_seeds(random_state)
 
     train_df = pd.read_csv(os.path.join(processed_dir, "train.csv"))
@@ -146,7 +188,7 @@ def finetune_transformer(
     label2id = {lbl: idx for idx, lbl in enumerate(labels)}
     id2label = {idx: lbl for idx, lbl in enumerate(labels)}
 
-    tokenizer, model_name = _load_tokenizer_and_model_name(primary_model, fallback_model)
+    tokenizer, model_name = _load_tokenizer_and_model_name(model_names)
     train_ds = _prepare_hf_dataset(train_df, tokenizer, label2id, text_col, label_col, max_length)
     val_ds = _prepare_hf_dataset(val_df, tokenizer, label2id, text_col, label_col, max_length)
     test_ds = _prepare_hf_dataset(test_df, tokenizer, label2id, text_col, label_col, max_length)
@@ -157,14 +199,27 @@ def finetune_transformer(
     eval_bs = 32 if has_gpu else 16
     use_fp16 = bool(has_gpu)
     logger.info(
-        "Device: %s | Model: %s | train_bs=%d | fp16=%s | epochs=%d | LRs=%s",
-        torch.cuda.get_device_name(0) if has_gpu else "CPU",
+        "Device: %s | Model: %s | train_bs=%d | fp16=%s | epochs=%d | LRs=%s | class_weights=%s",
+        torch.cuda.get_device_name(0) if has_gpu else "cpu",
         model_name,
         train_bs,
         use_fp16,
         epochs,
         list(learning_rates),
+        use_class_weights,
     )
+
+    # Balanced class weights from training distribution
+    class_weight_tensor: Optional[torch.Tensor] = None
+    if use_class_weights:
+        y_train_ids = [label2id[str(lbl)] for lbl in train_df[label_col].astype(str).tolist()]
+        class_weights_np = compute_class_weight(
+            class_weight="balanced",
+            classes=np.arange(len(labels)),
+            y=y_train_ids,
+        )
+        class_weight_tensor = torch.tensor(class_weights_np, dtype=torch.float)
+        logger.info("Class weights: %s", {lbl: round(float(w), 3) for lbl, w in zip(labels, class_weights_np)})
 
     def hf_compute_metrics(eval_pred: Tuple[np.ndarray, np.ndarray]) -> Dict[str, float]:
         logits, label_ids = eval_pred
@@ -178,96 +233,118 @@ def finetune_transformer(
     tmp_root = os.path.join(os.path.dirname(output_dir), "_marbert_sweep_tmp")
     os.makedirs(tmp_root, exist_ok=True)
 
-    best_lr: float | None = None
+    best_lr: Optional[float] = None
+    best_model_name: Optional[str] = None
     best_val_f1 = -1.0
-    lr_sweep_results: Dict[str, Dict[str, float]] = {}
+    sweep_results: Dict[str, Dict[str, float]] = {}
+    exp_counter = 12  # continue from EXP-011
 
     try:
-        for lr in learning_rates:
-            set_all_seeds(random_state)
-            run_dir = os.path.join(tmp_root, f"lr_{lr:.0e}")
-            if os.path.exists(run_dir):
-                shutil.rmtree(run_dir)
+        for m_name in model_names:
+            # Reload tokenizer/model for this candidate if different from current
+            if m_name != model_name:
+                tokenizer = AutoTokenizer.from_pretrained(m_name)
+                train_ds = _prepare_hf_dataset(train_df, tokenizer, label2id, text_col, label_col, max_length)
+                val_ds = _prepare_hf_dataset(val_df, tokenizer, label2id, text_col, label_col, max_length)
+                test_ds = _prepare_hf_dataset(test_df, tokenizer, label2id, text_col, label_col, max_length)
+                data_collator = DataCollatorWithPadding(tokenizer=tokenizer)
 
-            try:
-                model = AutoModelForSequenceClassification.from_pretrained(
-                    model_name,
-                    num_labels=len(labels),
-                    id2label=id2label,
-                    label2id=label2id,
-                )
-            except Exception as exc:
-                if model_name != fallback_model:
-                    logger.warning("Model load failed for %s (%s); switching to %s", model_name, exc, fallback_model)
-                    model_name = fallback_model
-                    tokenizer = AutoTokenizer.from_pretrained(model_name)
-                    train_ds = _prepare_hf_dataset(train_df, tokenizer, label2id, text_col, label_col, max_length)
-                    val_ds = _prepare_hf_dataset(val_df, tokenizer, label2id, text_col, label_col, max_length)
-                    test_ds = _prepare_hf_dataset(test_df, tokenizer, label2id, text_col, label_col, max_length)
-                    data_collator = DataCollatorWithPadding(tokenizer=tokenizer)
+            for lr in learning_rates:
+                set_all_seeds(random_state)
+                run_dir = os.path.join(tmp_root, f"{m_name.replace('/', '_')}_lr_{lr:.0e}")
+                if os.path.exists(run_dir):
+                    shutil.rmtree(run_dir)
+
+                try:
                     model = AutoModelForSequenceClassification.from_pretrained(
-                        model_name,
+                        m_name,
                         num_labels=len(labels),
                         id2label=id2label,
                         label2id=label2id,
                     )
-                else:
-                    raise
+                except Exception as exc:
+                    logger.warning("Model load failed for %s (%s)", m_name, exc)
+                    continue
 
-            training_args = TrainingArguments(
-                output_dir=run_dir,
-                eval_strategy="epoch",
-                save_strategy="epoch",
-                save_total_limit=1,
-                load_best_model_at_end=True,
-                metric_for_best_model="f1_macro",
-                greater_is_better=True,
-                learning_rate=lr,
-                per_device_train_batch_size=train_bs,
-                per_device_eval_batch_size=eval_bs,
-                num_train_epochs=epochs,
-                weight_decay=0.01,
-                warmup_ratio=0.1,
-                fp16=use_fp16,
-                logging_strategy="epoch",
-                report_to="none",
-                seed=random_state,
-                data_seed=random_state,
-            )
+                training_args = TrainingArguments(
+                    output_dir=run_dir,
+                    eval_strategy="epoch",
+                    save_strategy="epoch",
+                    save_total_limit=1,
+                    load_best_model_at_end=True,
+                    metric_for_best_model="f1_macro",
+                    greater_is_better=True,
+                    learning_rate=lr,
+                    per_device_train_batch_size=train_bs,
+                    per_device_eval_batch_size=eval_bs,
+                    num_train_epochs=epochs,
+                    weight_decay=0.01,
+                    warmup_ratio=0.1,
+                    fp16=use_fp16,
+                    logging_strategy="epoch",
+                    report_to="none",
+                    seed=random_state,
+                    data_seed=random_state,
+                )
 
-            trainer = Trainer(
-                model=model,
-                args=training_args,
-                train_dataset=train_ds,
-                eval_dataset=val_ds,
-                processing_class=tokenizer,
-                data_collator=data_collator,
-                compute_metrics=hf_compute_metrics,
-            )
-            trainer.train()
-            val_eval = trainer.evaluate(val_ds)
-            val_f1 = float(val_eval["eval_f1_macro"])
-            val_acc = float(val_eval["eval_accuracy"])
-            lr_sweep_results[f"{lr:.0e}"] = {
-                "val_macro_f1": round(val_f1, 4),
-                "val_accuracy": round(val_acc, 4),
-            }
-            logger.info("LR=%.0e | Val Accuracy=%.4f | Val Macro F1=%.4f", lr, val_acc, val_f1)
+                trainer = WeightedLossTrainer(
+                    class_weights=class_weight_tensor,
+                    model=model,
+                    args=training_args,
+                    train_dataset=train_ds,
+                    eval_dataset=val_ds,
+                    processing_class=tokenizer,
+                    data_collator=data_collator,
+                    compute_metrics=hf_compute_metrics,
+                )
+                trainer.train()
+                val_eval = trainer.evaluate(val_ds)
+                val_f1 = float(val_eval["eval_f1_macro"])
+                val_acc = float(val_eval["eval_accuracy"])
+                key = f"{m_name}::lr={lr:.0e}"
+                sweep_results[key] = {
+                    "val_macro_f1": round(val_f1, 4),
+                    "val_accuracy": round(val_acc, 4),
+                }
+                logger.info("%s | Val Accuracy=%.4f | Val Macro F1=%.4f", key, val_acc, val_f1)
 
-            if val_f1 > best_val_f1:
-                best_val_f1 = val_f1
-                best_lr = lr
-                trainer.save_model(output_dir)
-                tokenizer.save_pretrained(output_dir)
+                # Log each run to experiment log
+                exp_id = f"EXP-{exp_counter:03d}"
+                exp_counter += 1
+                short_name = "MARBERTv2" if "MARBERT" in m_name else "DarijaBERT"
+                _upsert_experiment_log(
+                    exp_log_path,
+                    {
+                        "exp_id": exp_id,
+                        "dataset_version": "dz_emotion_v1_clean_2800",
+                        "features": f"raw_text_subword_max128 ({m_name})",
+                        "model": short_name,
+                        "hyperparameters": f"lr={lr:.0e}, epochs={epochs}, batch_size={train_bs}, max_length={max_length}, fp16={use_fp16}, class_weight=balanced",
+                        "val_macro_f1": round(val_f1, 4),
+                        "accuracy": 0.0,
+                        "macro_f1": round(val_f1, 4),
+                        "per_class_f1": "{}",
+                        "random_seed": random_state,
+                        "notes": f"Phase 4 fine-tuned {m_name} with balanced class weights (val only)",
+                    },
+                )
 
-            del trainer, model
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
+                if val_f1 > best_val_f1:
+                    best_val_f1 = val_f1
+                    best_lr = lr
+                    best_model_name = m_name
+                    trainer.save_model(output_dir)
+                    tokenizer.save_pretrained(output_dir)
+
+                del trainer, model
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
     finally:
         if os.path.exists(tmp_root):
             shutil.rmtree(tmp_root, ignore_errors=True)
 
     # Reload best saved checkpoint and evaluate on val & held-out test set
+    assert best_model_name is not None and best_lr is not None
     best_tokenizer = AutoTokenizer.from_pretrained(output_dir)
     best_model = AutoModelForSequenceClassification.from_pretrained(output_dir)
     eval_args = TrainingArguments(
@@ -277,7 +354,8 @@ def finetune_transformer(
         report_to="none",
         seed=random_state,
     )
-    eval_trainer = Trainer(
+    eval_trainer = WeightedLossTrainer(
+        class_weights=None,
         model=best_model,
         args=eval_args,
         processing_class=best_tokenizer,
@@ -298,9 +376,11 @@ def finetune_transformer(
     test_true_labels = test_df[label_col].astype(str).tolist()
     test_metrics = compute_metrics(test_true_labels, test_pred_labels, labels)
 
+    short_name = "MARBERTv2" if "MARBERT" in best_model_name else "DarijaBERT"
     logger.info(
-        "Best %s (lr=%.0e) | Val Macro F1=%.4f | Test Accuracy=%.4f | Test Macro F1=%.4f",
-        model_name,
+        "Best %s (%s, lr=%.0e) | Val Macro F1=%.4f | Test Accuracy=%.4f | Test Macro F1=%.4f",
+        best_model_name,
+        short_name,
         best_lr,
         val_metrics["macro_f1"],
         test_metrics["accuracy"],
@@ -321,17 +401,17 @@ def finetune_transformer(
         pred_df[f"prob_{lbl}"] = test_probs[:, idx].round(4)
     pred_df.to_csv(os.path.join(output_dir, "test_predictions.csv"), index=False, encoding="utf-8")
 
-    short_name = "MARBERTv2" if "MARBERT" in model_name else "DarijaBERT"
     eval_summary = {
-        "model_name": model_name,
+        "model_name": best_model_name,
         "short_name": short_name,
         "best_learning_rate": best_lr,
         "epochs": epochs,
         "max_length": max_length,
         "batch_size": train_bs,
         "fp16": use_fp16,
+        "use_class_weights": use_class_weights,
         "random_seed": random_state,
-        "lr_sweep_results": lr_sweep_results,
+        "sweep_results": sweep_results,
         "val_metrics": val_metrics,
         "test_metrics": test_metrics,
         "labels": labels,
@@ -339,20 +419,21 @@ def finetune_transformer(
     with open(os.path.join(output_dir, "eval_results.json"), "w", encoding="utf-8") as f:
         json.dump(eval_summary, f, indent=2, ensure_ascii=False)
 
+    # Final experiment log entry for the selected best model (test-evaluated)
     _upsert_experiment_log(
         exp_log_path,
         {
-            "exp_id": "EXP-011",
+            "exp_id": "EXP-012",
             "dataset_version": "dz_emotion_v1_clean_2800",
-            "features": f"raw_text_subword_max128 ({model_name})",
+            "features": f"raw_text_subword_max128 ({best_model_name})",
             "model": short_name,
-            "hyperparameters": f"lr={best_lr:.0e}, epochs={epochs}, batch_size={train_bs}, max_length={max_length}, fp16={use_fp16}",
+            "hyperparameters": f"lr={best_lr:.0e}, epochs={epochs}, batch_size={train_bs}, max_length={max_length}, fp16={use_fp16}, class_weight=balanced",
             "val_macro_f1": round(val_metrics["macro_f1"], 4),
             "accuracy": round(test_metrics["accuracy"], 4),
             "macro_f1": round(test_metrics["macro_f1"], 4),
             "per_class_f1": json.dumps({k: round(v, 4) for k, v in test_metrics["per_class_f1"].items()}),
             "random_seed": random_state,
-            "notes": f"Phase 4 fine-tuned {model_name}; LR sweep {list(lr_sweep_results.keys())} selected lr={best_lr:.0e} by val f1_macro",
+            "notes": f"Phase 4 best fine-tuned {best_model_name} ({short_name}); class-weighted loss + LR sweep {list(learning_rates)}",
         },
     )
     return eval_summary
@@ -363,10 +444,11 @@ def main() -> None:
     parser.add_argument("--processed-dir", default="data/processed")
     parser.add_argument("--output-dir", default="models/marbertv2_best")
     parser.add_argument("--exp-log-path", default="docs/experiments/experiment_log.csv")
-    parser.add_argument("--epochs", type=int, default=5)
-    parser.add_argument("--max-length", type=int, default=128)
+    parser.add_argument("--epochs", type=int, default=DEFAULT_EPOCHS)
+    parser.add_argument("--max-length", type=int, default=DEFAULT_MAX_LENGTH)
     parser.add_argument("--batch-size", type=int, default=None)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--no-class-weights", action="store_true", help="Disable balanced class weighting")
     args = parser.parse_args()
 
     finetune_transformer(
@@ -377,6 +459,7 @@ def main() -> None:
         max_length=args.max_length,
         batch_size=args.batch_size,
         random_state=args.seed,
+        use_class_weights=not args.no_class_weights,
     )
 
 
