@@ -1,9 +1,9 @@
-"""Streamlit dashboard for Arabic Emotion Detection (DT-19, DT-22, DT-43).
+"""Streamlit dashboard for Arabic Emotion Detection (DT-19, DT-22, DT-43, Phase 7).
 
 Tabs:
-1. Predict  — single Darija text, class probabilities, top feature drivers.
+1. Predict  — single Darija text, class probabilities, confidence bar.
 2. Batch    — pasted lines or CSV upload, emotion distribution, downloadable results.
-3. Model    — headline metrics, model comparison, confusion matrix, error analysis.
+3. Model    — headline metrics, model comparison (old vs new), confusion matrix.
 
 Usage
 -----
@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 import os
 import sys
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, ROOT)
@@ -24,7 +24,13 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from src.mining.predict import EmotionPredictor
+from src.serving.predictor import (
+    BasePredictor,
+    EnsemblePredictor,
+    SklearnPredictor,
+    TransformerPredictor,
+    load_predictor,
+)
 
 EMOTION_COLORS = {
     "happy": "#E9A23B",
@@ -44,116 +50,14 @@ EXAMPLES = {
 }
 EXP_PATH = os.path.join(ROOT, "docs/experiments/experiment_log.csv")
 FIG_DIR = os.path.join(ROOT, "docs/reports")
+COMPARISON_MD = os.path.join(ROOT, "docs/reports/model_upgrade_comparison.md")
+DZIRIBERT_RESULTS_MD = os.path.join(ROOT, "docs/reports/dziribert_results.md")
 
-TRANSFORMER_MODEL_DIR = os.path.join(ROOT, "models", "marbertv2_best")
-TRANSFORMER_MAX_LENGTH = 128
-
-
-class TransformerEmotionPredictor:
-    """Inference wrapper around the fine-tuned MARBERTv2/DarijaBERT checkpoint."""
-
-    def __init__(
-        self,
-        model_dir: str = TRANSFORMER_MODEL_DIR,
-        max_length: int = TRANSFORMER_MAX_LENGTH,
-    ) -> None:
-        self.model_dir = model_dir
-        self.max_length = max_length
-        self.model = None
-        self.tokenizer = None
-        self.classes_: List[str] = []
-        self._load()
-
-    def _load(self) -> None:
-        try:
-            import torch  # noqa: F401  (ensures torch is available)
-            from transformers import AutoModelForSequenceClassification, AutoTokenizer
-
-            if not os.path.isdir(self.model_dir):
-                raise FileNotFoundError(f"Transformer model dir not found: {self.model_dir}")
-            self.tokenizer = AutoTokenizer.from_pretrained(self.model_dir)
-            self.model = AutoModelForSequenceClassification.from_pretrained(self.model_dir)
-            self.model.eval()
-            id2label = self.model.config.id2label or {}
-            self.classes_ = [str(id2label[i]) for i in range(len(id2label))]
-        except Exception as exc:  # pragma: no cover - fallback path
-            st.warning(
-                f"Transformer model could not be loaded ({exc}). "
-                "Falling back to the classical Logistic Regression model."
-            )
-            self.model = None
-            self.tokenizer = None
-            self.classes_ = []
-
-    @property
-    def available(self) -> bool:
-        return self.model is not None and self.tokenizer is not None and len(self.classes_) > 0
-
-    def _predict_proba_raw(self, text: str) -> Tuple[Optional[np.ndarray], Optional[str]]:
-        if not self.available:
-            return None, None
-        import numpy as np
-        import torch
-
-        inputs = self.tokenizer(
-            text,
-            truncation=True,
-            max_length=self.max_length,
-            return_tensors="pt",
-        )
-        with torch.no_grad():
-            logits = self.model(**inputs).logits
-            probs = torch.softmax(logits, dim=-1).cpu().numpy().ravel()
-        return probs, None
-
-    def predict(self, text: str) -> str:
-        probs, _ = self._predict_proba_raw(text)
-        if probs is None:
-            raise RuntimeError("Transformer model is not available.")
-        return str(self.classes_[int(probs.argmax())])
-
-    def predict_proba(self, text: str) -> Dict[str, float]:
-        probs, _ = self._predict_proba_raw(text)
-        if probs is None:
-            raise RuntimeError("Transformer model is not available.")
-        return {cls: round(float(p), 4) for cls, p in zip(self.classes_, probs)}
-
-    def predict_with_details(self, text: str, top_k: int = 5) -> Dict[str, Any]:
-        probs, _ = self._predict_proba_raw(text)
-        if probs is None:
-            raise RuntimeError("Transformer model is not available.")
-        import numpy as np
-
-        pred_idx = int(probs.argmax())
-        pred = str(self.classes_[pred_idx])
-        confidence = round(float(probs[pred_idx]), 4)
-        uncertain = confidence < 0.5
-        return {
-            "text": text,
-            "emotion": pred,
-            "confidence": confidence,
-            "uncertain": uncertain,
-            "probabilities": {
-                cls: round(float(p), 4) for cls, p in zip(self.classes_, probs)
-            },
-            "top_features": [],
-        }
-
-    def predict_batch(self, texts: List[str]) -> List[Dict[str, Any]]:
-        return [self.predict_with_details(t) for t in texts]
-
-
-import numpy as np  # noqa: E402  (used in type hints above)
-
-
-@st.cache_resource
-def load_classical_predictor() -> EmotionPredictor:
-    return EmotionPredictor()
-
-
-@st.cache_resource
-def load_transformer_predictor() -> TransformerEmotionPredictor:
-    return TransformerEmotionPredictor()
+MODEL_CHOICES = [
+    "Transformer (DziriBERT)",
+    "Transformer Ensemble (3 models)",
+    "Legacy (Logistic Regression)",
+]
 
 
 def color_scale() -> alt.Scale:
@@ -174,17 +78,31 @@ def bar_chart(df: pd.DataFrame, value: str, fmt: str, title: str) -> alt.Chart:
     )
 
 
-def get_predictor(model_choice: str) -> Tuple[Any, str]:
-    """Return the active predictor and a display label."""
-    if model_choice.startswith("Transformer"):
-        predictor = load_transformer_predictor()
-        label = "Transformer (MARBERTv2 / DarijaBERT fine-tuned)"
-        if not predictor.available:
-            st.warning("Transformer model unavailable; using classical fallback.")
-            predictor = load_classical_predictor()
-            label = "Classical (Logistic Regression) — fallback"
+@st.cache_resource
+def get_predictor_cached(model_type: str) -> Tuple[BasePredictor, str]:
+    """Cached predictor loader keyed by model type."""
+    try:
+        predictor = load_predictor(model_type)
+        label = predictor.model_type
         return predictor, label
-    return load_classical_predictor(), "Classical (Logistic Regression)"
+    except Exception as exc:  # pragma: no cover - defensive
+        st.warning(f"Could not load {model_type} predictor ({exc}). Falling back to sklearn.")
+        predictor = load_predictor("sklearn")
+        return predictor, predictor.model_type
+
+
+def load_comparison_table() -> str:
+    if os.path.exists(COMPARISON_MD):
+        with open(COMPARISON_MD, "r", encoding="utf-8") as f:
+            return f.read()
+    return "# Comparison table not found.\n"
+
+
+def load_dziribert_results() -> str:
+    if os.path.exists(DZIRIBERT_RESULTS_MD):
+        with open(DZIRIBERT_RESULTS_MD, "r", encoding="utf-8") as f:
+            return f.read()
+    return "# DziriBERT results not found.\n"
 
 
 st.set_page_config(page_title="Darija Emotion Detection", layout="wide")
@@ -198,20 +116,36 @@ st.markdown(
       .result .label {font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; opacity: .65;}
       .result .emotion {font-size: 2rem; font-weight: 650; line-height: 1.2; margin: .15rem 0 .4rem;}
       .result .note {font-size: .9rem; opacity: .75;}
+      .warning-banner {background: #fff3cd; color: #856404; padding: 0.75rem 1rem; border-radius: 6px; margin-bottom: 1rem;}
     </style>
     """,
     unsafe_allow_html=True,
 )
 
-# --------------------------------------------------------------------------- Model selector (sidebar)
+# --------------------------------------------------------------------------- Sidebar model selector
 st.sidebar.header("Model")
 model_choice = st.sidebar.radio(
     "Inference model",
-    ["Classical (Logistic Regression)", "Transformer (MARBERTv2 fine-tuned)"],
-    index=1,
-    help="The transformer model is the new deployment candidate (Test Macro F1 0.7162).",
+    MODEL_CHOICES,
+    index=0,
+    help="Compare inference behavior live across models.",
 )
-predictor, model_label = get_predictor(model_choice)
+
+choice_to_type = {
+    "Transformer (DziriBERT)": "transformer",
+    "Transformer Ensemble (3 models)": "ensemble",
+    "Legacy (Logistic Regression)": "sklearn",
+}
+model_type = choice_to_type[model_choice]
+
+predictor, model_label = get_predictor_cached(model_type)
+
+if not predictor.available:
+    st.markdown(
+        '<div class="warning-banner">⚠️ Transformer checkpoint not found — running in legacy '
+        "(sklearn) mode. Train the transformer checkpoint first to use transformer models.</div>",
+        unsafe_allow_html=True,
+    )
 
 st.title("Emotion detection in Algerian Darija")
 st.caption(
@@ -237,7 +171,8 @@ with tab_predict:
 
     if text.strip():
         res = predictor.predict_with_details(text)
-        probs = pd.DataFrame({"emotion": list(res["probabilities"]), "p": list(res["probabilities"].values())})
+        probs = res["probabilities"]
+        probs_df = pd.DataFrame({"emotion": list(probs), "p": list(probs.values())})
         left, right = st.columns([1, 1.6], gap="large")
         with left:
             color = EMOTION_COLORS.get(res["emotion"], "#888")
@@ -255,16 +190,9 @@ with tab_predict:
                     </div>""",
                 unsafe_allow_html=True,
             )
-            if res["top_features"]:
-                st.markdown("#### What drove it")
-                feats = pd.DataFrame(res["top_features"]).rename(
-                    columns={"feature": "Feature", "contribution": "Weight"}
-                )
-                st.dataframe(feats, hide_index=True, use_container_width=True,
-                             column_config={"Weight": st.column_config.NumberColumn(format="%+.3f")})
         with right:
             st.markdown("#### Probability by emotion")
-            st.altair_chart(bar_chart(probs, "p", ".0%", None), use_container_width=True)
+            st.altair_chart(bar_chart(probs_df, "p", ".0%", None), use_container_width=True)
     else:
         st.info("Type a sentence or pick an example.")
 
@@ -318,41 +246,45 @@ with tab_batch:
 with tab_eval:
     if os.path.exists(EXP_PATH):
         log = pd.read_csv(EXP_PATH)
-        best = log.loc[log["val_macro_f1"].idxmax()]
+        numeric_cols = ["val_macro_f1", "macro_f1", "accuracy"]
+        for c in numeric_cols:
+            log[c] = pd.to_numeric(log[c], errors="coerce")
+        best = log.loc[log["macro_f1"].idxmax()]
         baseline = log[log["model"].str.contains("Baseline", case=False)]
 
         m1, m2, m3, m4 = st.columns(4)
-        m1.metric("Selected model (by val F1)", best["model"].replace("_", " "))
-        m2.metric("Test macro F1", f"{best['macro_f1']:.2f}")
-        m3.metric("Test accuracy", f"{best['accuracy']:.0%}")
+        m1.metric("Best model (by test Macro F1)", best["model"].replace("_", " "))
+        m2.metric("Test macro F1", f"{best['macro_f1']:.3f}")
+        m3.metric("Test accuracy", f"{best['accuracy']:.1%}")
         if not baseline.empty:
             m4.metric("Majority baseline accuracy", f"{baseline.iloc[0]['accuracy']:.0%}")
 
         left, right = st.columns([1, 1.3], gap="large")
         with left:
-            st.markdown("#### F1 by emotion (selected model)")
-            per_class = json.loads(best["per_class_f1"]) if isinstance(best["per_class_f1"], str) else {}
+            st.markdown("#### F1 by emotion (best model)")
+            per_class_raw = best["per_class_f1"]
+            try:
+                per_class = json.loads(per_class_raw) if isinstance(per_class_raw, str) else per_class_raw
+            except Exception:
+                per_class = {}
             pc = pd.DataFrame({"emotion": list(per_class), "f1": list(per_class.values())})
-            st.altair_chart(bar_chart(pc, "f1", ".2f", "F1"), use_container_width=True)
+            st.altair_chart(bar_chart(pc, "f1", ".3f", "F1"), use_container_width=True)
         with right:
-            st.markdown("#### All experiments")
+            st.markdown("#### All experiments (sorted by test Macro F1)")
             st.dataframe(
-                log[["exp_id", "model", "features", "val_macro_f1", "macro_f1", "accuracy"]].rename(columns={
+                log[["exp_id", "model", "features", "val_macro_f1", "macro_f1", "accuracy"]]
+                .sort_values("macro_f1", ascending=False)
+                .rename(columns={
                     "exp_id": "ID", "model": "Model", "features": "Features",
                     "val_macro_f1": "Val F1", "macro_f1": "Test F1", "accuracy": "Test acc.",
                 }),
                 hide_index=True, use_container_width=True,
             )
 
-    figs = [
-        ("confusion_matrix_best.png", "Confusion matrix (normalized), selected model"),
-        ("model_comparison.png", "Accuracy and macro F1 across models"),
-        ("error_categories.png", "Error categories on the test set"),
-        ("explain_top_features.png", "Most important features (random forest)"),
-    ]
-    figs = [(f, c) for f, c in figs if os.path.exists(os.path.join(FIG_DIR, f))]
-    for i in range(0, len(figs), 2):
-        cols = st.columns(2, gap="large")
-        for col, (f, cap) in zip(cols, figs[i:i + 2]):
-            col.markdown(f"#### {cap}")
-            col.image(os.path.join(FIG_DIR, f))
+    st.markdown("---")
+    st.markdown("## Model Comparison Report")
+    st.markdown(load_comparison_table())
+
+    st.markdown("---")
+    st.markdown("## DziriBERT Results")
+    st.markdown(load_dziribert_results())

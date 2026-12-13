@@ -1,8 +1,8 @@
-"""Pydantic request and response schemas for the FastAPI endpoints."""
+"""Pydantic request and response schemas for the FastAPI endpoints (DT-10, DT-13, DT-40, DT-41, Phase 7)."""
 
 from __future__ import annotations
 
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -23,12 +23,25 @@ class PredictionRequest(BaseModel):
         return v
 
 
+class Top3Emotion(BaseModel):
+    emotion: str = Field(..., description="Emotion label")
+    probability: float = Field(..., description="Probability score")
+
+
 class PredictionResponse(BaseModel):
     text: str
     emotion: str
     confidence: float
     uncertain: bool = Field(default=False, description="True when confidence < 0.5")
     probabilities: Dict[str, float]
+    top_3_emotions: List[Top3Emotion] = Field(
+        default_factory=list,
+        description="Top-3 emotions with probabilities (new in Phase 7)",
+    )
+    model_type: Optional[str] = Field(
+        default=None,
+        description="Model family used for inference (sklearn/transformer/ensemble)",
+    )
     top_features: List[FeatureContribution] = []
 
 

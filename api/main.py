@@ -1,8 +1,9 @@
-"""FastAPI application for Arabic Emotion Detection (DT-10, DT-13, DT-40, DT-41)."""
+"""FastAPI application for Arabic Emotion Detection (DT-10, DT-13, DT-40, DT-41, Phase 7)."""
 
 from __future__ import annotations
 
 import io
+import os
 from collections import Counter
 from contextlib import asynccontextmanager
 from typing import Optional
@@ -12,17 +13,18 @@ from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import Response
 
 from api.schemas import AnalyzeRequest, AnalyzeResponse, PredictionRequest, PredictionResponse
-from src.mining.predict import EmotionPredictor
+from src.serving.predictor import BasePredictor, load_predictor
 
 MAX_BATCH_CSV_ROWS = 1000
 
-_predictor: Optional[EmotionPredictor] = None
+_predictor: Optional[BasePredictor] = None
 
 
-def get_predictor() -> EmotionPredictor:
+def get_predictor() -> BasePredictor:
     global _predictor
     if _predictor is None:
-        _predictor = EmotionPredictor()
+        model_type = os.environ.get("PREDICTOR_TYPE", "transformer")
+        _predictor = load_predictor(model_type)
     return _predictor
 
 
@@ -35,7 +37,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="Arabic Emotion Detection API",
     description="Predicts Ekman emotions in Algerian Darija text using the trained ML pipeline.",
-    version="1.0.0",
+    version="2.0.0",
     lifespan=lifespan,
 )
 
@@ -44,7 +46,12 @@ app = FastAPI(
 def health() -> dict:
     """Health check endpoint."""
     predictor = get_predictor()
-    return {"status": "ok", "model_loaded": predictor is not None, "classes": predictor.classes_}
+    return {
+        "status": "ok",
+        "model_loaded": predictor is not None and predictor.available,
+        "classes": predictor.classes_,
+        "model_type": predictor.model_type,
+    }
 
 
 @app.post("/predict", response_model=PredictionResponse)
@@ -52,6 +59,10 @@ def predict(request: PredictionRequest) -> PredictionResponse:
     """Predict emotion and confidence scores for a single Arabic/Darija text."""
     predictor = get_predictor()
     result = predictor.predict_with_details(request.text)
+    result["model_type"] = predictor.model_type
+    probs = result.get("probabilities", {})
+    top_3 = sorted(probs.items(), key=lambda x: x[1], reverse=True)[:3]
+    result["top_3_emotions"] = [{"emotion": k, "probability": round(v, 4)} for k, v in top_3]
     return PredictionResponse(**result)
 
 
