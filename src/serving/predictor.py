@@ -28,6 +28,12 @@ from src.config import (
 
 from src.preprocessing.arabic_cleaner import normalize_arabic_text
 
+from src.features.lexicon_features import (
+    LEXICON_EMOTIONS,
+    compute_lexicon_features,
+    load_lexicon,
+)
+
 EMOTION_LABELS: List[str] = ["anger", "disgust", "fear", "happy", "sadness", "surprise"]
 
 
@@ -95,11 +101,6 @@ class SklearnPredictor(BasePredictor):
 
         from scipy.sparse import csr_matrix, hstack
 
-        from src.features.lexicon_features import (
-            LEXICON_EMOTIONS,
-            compute_lexicon_features,
-            load_lexicon,
-        )
         from src.preprocessing.arabic_cleaner import normalize_arabic_text
 
         self._PUNCT_RE = re.compile(r"[!?.،؛؟…\-:;\"'()]")
