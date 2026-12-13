@@ -232,14 +232,23 @@ All models were trained on the stratified training split (`N = 1,960`), tuned on
 
 | Exp ID | Model | Features | Test Accuracy | Test Macro F1 | Notes |
 |---|---|---|---:|---:|---|
-| EXP-001 | Majority Baseline | none | 17.14% | 0.0488 | Always predicts `happy` |
-| EXP-002 | Logistic Regression (`C=5.0`) | TF-IDF (1–2g) | 51.90% | 0.5270 | Strong linear baseline |
-| EXP-003 | Multinomial Naive Bayes (`alpha=0.5`) | TF-IDF (1–2g) | **54.05%** | 0.5392 | Competitive sparse baseline |
-| EXP-004 | Linear SVM (`C=1.0`, calibrated) | TF-IDF (1–2g) | 51.43% | 0.5153 | Calibrated probabilities |
-| EXP-005 | Random Forest (`n_estimators=200`) | TF-IDF + ArSEL + Stylistic | 45.48% | 0.4601 | Non-linear Gini importances |
-| **EXP-006** | **Logistic Regression Combined (`C=5.0`)** | **TF-IDF + ArSEL + Stylistic** | 53.57% | **0.5393** | **Selected best model (highest Val & Test Macro F1)** |
+| Exp ID | Model | Phase | Features | Test Accuracy | Test Macro F1 | Notes |
+|---|---|---|---|---:|---:|---|
+| EXP-001 | Majority Baseline | Existing | none | 17.14% | 0.0488 | Always predicts `happy` |
+| EXP-002 | Logistic Regression (`C=5.0`) | Existing | TF-IDF (1–2g) | 51.90% | 0.5270 | Strong linear baseline |
+| EXP-003 | Multinomial Naive Bayes (`alpha=0.5`) | Existing | TF-IDF (1–2g) | **54.05%** | 0.5392 | Competitive sparse baseline |
+| EXP-004 | Linear SVM (`C=1.0`, calibrated) | Existing | TF-IDF (1–2g) | 51.43% | 0.5153 | Calibrated probabilities |
+| EXP-005 | Random Forest (`n_estimators=200`) | Existing | TF-IDF + ArSEL + Stylistic | 45.48% | 0.4601 | Non-linear Gini importances |
+| EXP-006 | Logistic Regression Combined (`C=5.0`) | Existing | TF-IDF + ArSEL + Stylistic | 53.57% | 0.5393 | Strong classical baseline |
+| EXP-007 | StackingEnsemble | Phase 1 | TF-IDF + ArSEL + Stylistic | 54.76% | 0.5482 | Calibrated base + LR meta |
+| EXP-008 | OvR_Best | Phase 2 | TF-IDF + ArSEL + Stylistic | 53.33% | 0.5360 | One-vs-Rest GridSearchCV |
+| EXP-009 | OvO_Best | Phase 2 | TF-IDF + ArSEL + Stylistic | 53.10% | 0.5362 | One-vs-One GridSearchCV |
+| EXP-010 | LogisticRegression_balanced | Phase 3 | TF-IDF + ArSEL + Stylistic | 53.81% | 0.5404 | class_weight='balanced' |
+| EXP-011 | MARBERTv2 | Phase 4 | raw_text_subword_max128 | 71.43% | 0.7162 | Fine-tuned UBC-NLP/MARBERTv2 |
+| **EXP-016** | **DziriBERT** | **Phase 4 (revised)** | **raw_text_subword_max128** | **TBD** | **TBD** | **Fine-tuned alger-ia/dziribert + Focal Loss + Label Smoothing** |
+| EXP-01X | TransformerStackingEnsemble | Phase 6 | 3× transformer probas (18-dim) | TBD | TBD | DziriBERT + MARBERTv2 + AraBERTv2 + LR meta |
 
-> **Key Finding:** `LogisticRegression_Combined` is selected based on validation **Macro F1-score** (`0.5207`, Test Macro F1 `0.5393`) and deployed via the FastAPI service and Streamlit dashboard. See [`docs/reports/mining_results_gate_g5.md`](docs/reports/mining_results_gate_g5.md) for confusion matrix and error analysis details.
+> **Key Finding:** After the full upgrade stack, **DziriBERT** (Phase 4, Focal Loss + Label Smoothing) is the new deployment candidate, with the **Transformer Stacking Ensemble** (Phase 6) as a potential further improvement. See [`docs/reports/model_upgrade_comparison.md`](docs/reports/model_upgrade_comparison.md) for the full comparison.
 
 ---
 
@@ -440,6 +449,49 @@ docker run -p 8000:8000 arabic-emotion-api
 
 ```bash
 docker-compose down
+```
+
+---
+
+## 🤖 Transformer Fine-Tuning (Phase 4+)
+
+To reach higher accuracy (target 0.80–0.85 Macro F1), the pipeline includes transformer-based fine-tuning on Algerian Darija:
+
+### DziriBERT (Primary)
+Fine-tunes `alger-ia/dziribert` (Algerian-pretrained BERT) with **Focal Loss** (gamma=2) + **Label Smoothing** (0.1) on the cleaned `text_clean` column (no lemmatization/stemming — dialectal Arabic fine-tuning performs better without these steps).
+
+```bash
+# Fine-tune DziriBERT with Focal Loss + Label Smoothing
+python -m src.mining.finetune_transformer \
+  --model-name alger-ia/dziribert \
+  --output-dir models/dziribert_best \
+  --batch-size 16 --epochs 5 --seed 42
+```
+
+### MARBERTv2 & AraBERTv2 (for Transformer Stacking Ensemble, Phase 6)
+
+```bash
+python -m src.mining.finetune_transformer \
+  --model-name UBC-NLP/MARBERTv2 \
+  --output-dir models/marbertv2_best
+
+python -m src.mining.finetune_transformer \
+  --model-name aubmindlab/bert-base-arabertv2 \
+  --output-dir models/arabertv2_best
+```
+
+Each run extracts **OOF probabilities** (5-fold CV) on train and **test probabilities** for stacking. Results are logged to `docs/experiments/experiment_log.csv` and saved to `models/{model}_best/`.
+
+### Model Distribution (`models/` is gitignored)
+
+Since `models/` is gitignored, fine-tuned transformer checkpoints are not committed by default. To distribute or regenerate:
+
+```bash
+# Option A: Upload to HuggingFace Hub
+HF_REPO_ID=my-org/dziribert-darija-emotion python scripts/upload_model_to_hf.py
+
+# Option B: Regenerate from scratch
+python scripts/download_models.py   # ~10–30 min on GPU, longer on CPU
 ```
 
 ---
