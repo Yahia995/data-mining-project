@@ -7,8 +7,12 @@ Trains:
 - EXP-004: LinearSVC (calibrated) on TF-IDF with C tuning (DT-47)
 - EXP-005: RandomForestClassifier on Combined [TF-IDF | ArSEL | Stylistic] (DT-48)
 - EXP-006: LogisticRegression on Combined [TF-IDF | ArSEL | Stylistic] (ablation check)
+- EXP-007: StackingEnsemble (Calibrated LR_comb + MNB_tfidf + Calibrated LinearSVC_tfidf)
+- EXP-008: OvR_Best (OneVsRestClassifier + GridSearchCV on Combined)
+- EXP-009: OvO_Best (OneVsOneClassifier + GridSearchCV on Combined)
+- EXP-010: LogisticRegression_balanced (C=5.0, class_weight='balanced' on Combined)
 
-Tunes hyperparameters on validation set, evaluates all models on test set,
+Tunes hyperparameters on validation set / CV, evaluates all models on test set,
 logs results to docs/experiments/experiment_log.csv, and saves models to models/.
 """
 
@@ -419,6 +423,50 @@ def train_and_select_models(
         ovo_delta,
     )
 
+    # ── EXP-010: Class Weight Balanced Baseline (Phase 3) ────────────────────
+    lr_bal = LogisticRegression(
+        C=5.0,
+        solver="lbfgs",
+        max_iter=2000,
+        class_weight="balanced",
+        random_state=random_state,
+    )
+    lr_bal.fit(X_train_comb, y_train)
+    _save_model(lr_bal, os.path.join(models_dir, "logistic_regression_balanced.pkl"))
+    val_m_bal = compute_metrics(y_val, lr_bal.predict(X_val_comb), labels)
+    test_m_bal = compute_metrics(y_test, lr_bal.predict(X_test_comb), labels)
+    per_class_deltas = {
+        lbl: round(test_m_bal["per_class_f1"][lbl] - test_m_comb["per_class_f1"][lbl], 4)
+        for lbl in labels
+    }
+    test_results["LogisticRegression_balanced"] = test_m_bal
+    trained_models["LogisticRegression_balanced"] = (lr_bal, "combined")
+    experiments.append({
+        "exp_id": "EXP-010",
+        "dataset_version": "dz_emotion_v1_clean_2800",
+        "features": "tfidf+arsel+stylistic",
+        "model": "LogisticRegression_balanced",
+        "hyperparameters": "C=5.0, solver=lbfgs, max_iter=2000, class_weight=balanced",
+        "val_macro_f1": round(val_m_bal["macro_f1"], 4),
+        "accuracy": round(test_m_bal["accuracy"], 4),
+        "macro_f1": round(test_m_bal["macro_f1"], 4),
+        "per_class_f1": json.dumps({k: round(v, 4) for k, v in test_m_bal["per_class_f1"].items()}),
+        "random_seed": random_state,
+        "notes": (
+            f"Phase 3 class_weight='balanced' sanity check; per-class F1 delta vs EXP-006: "
+            f"anger={per_class_deltas['anger']:+.4f}, disgust={per_class_deltas['disgust']:+.4f}, "
+            f"fear={per_class_deltas['fear']:+.4f}"
+        ),
+    })
+    logger.info(
+        "EXP-010 LogisticRegression_balanced | Val F1=%.4f | Test Acc=%.4f | Macro F1=%.4f | "
+        "Deltas vs EXP-006: %s",
+        val_m_bal["macro_f1"],
+        test_m_bal["accuracy"],
+        test_m_bal["macro_f1"],
+        per_class_deltas,
+    )
+
     # ── Model Selection (Select best by validation Macro F1) ─────────────────
     best_exp = max(experiments, key=lambda e: e["val_macro_f1"])
     winner_name = best_exp["model"].replace("LinearSVC_Calibrated", "LinearSVM").replace("RandomForestClassifier", "RandomForest")
@@ -450,6 +498,22 @@ def train_and_select_models(
         "winner_test_accuracy": best_exp["accuracy"],
         "lr_top10_features_per_class": lr_top10,
         "rf_top20_features": rf_top20,
+        "ablation_ovr_ovo": {
+            "baseline_lr_combined_test_macro_f1": round(test_m_comb["macro_f1"], 4),
+            "ovr_best_params": ovr_gs.best_params_,
+            "ovr_cv_macro_f1": round(float(ovr_gs.best_score_), 4),
+            "ovr_test_macro_f1": round(test_m_ovr["macro_f1"], 4),
+            "ovr_delta_vs_baseline": round(ovr_delta, 4),
+            "ovo_best_params": ovo_gs.best_params_,
+            "ovo_cv_macro_f1": round(float(ovo_gs.best_score_), 4),
+            "ovo_test_macro_f1": round(test_m_ovo["macro_f1"], 4),
+            "ovo_delta_vs_baseline": round(ovo_delta, 4),
+        },
+        "class_weight_comparison": {
+            "unweighted_per_class_f1": {k: round(v, 4) for k, v in test_m_comb["per_class_f1"].items()},
+            "balanced_per_class_f1": {k: round(v, 4) for k, v in test_m_bal["per_class_f1"].items()},
+            "per_class_f1_delta": per_class_deltas,
+        },
         "experiments": experiments,
         "test_results": test_results,
     }
