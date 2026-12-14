@@ -42,6 +42,18 @@ app = FastAPI(
 )
 
 
+@app.get("/")
+def root() -> dict:
+    """Root endpoint providing API metadata and available routes."""
+    return {
+        "name": "Arabic Emotion Detection API",
+        "version": "2.0.0",
+        "docs": "/docs",
+        "health": "/health",
+        "endpoints": ["GET /", "GET /health", "POST /predict", "POST /analyze"],
+    }
+
+
 @app.get("/health")
 def health() -> dict:
     """Health check endpoint."""

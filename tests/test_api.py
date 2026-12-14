@@ -10,6 +10,14 @@ from src.mining.predict import EmotionPredictor
 client = TestClient(app)
 
 
+def test_root_endpoint():
+    resp = client.get("/")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["docs"] == "/docs"
+    assert data["health"] == "/health"
+
+
 def test_health_endpoint():
     resp = client.get("/health")
     assert resp.status_code == 200
