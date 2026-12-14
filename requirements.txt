@@ -23,6 +23,7 @@ protobuf==5.29.6
 fastapi==0.115.0
 uvicorn==0.30.6
 python-multipart==0.0.20
+httpx==0.28.1
 streamlit==1.39.0
 
 # DEVELOPMENT, NOTEBOOKS, & TESTING

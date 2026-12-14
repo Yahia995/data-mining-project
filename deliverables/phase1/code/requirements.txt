@@ -17,6 +17,7 @@ datasets==3.0.1
 # BACKEND & INTERACTIVE FRONTEND APIS
 fastapi==0.115.0
 uvicorn==0.30.6
+httpx==0.28.1
 streamlit==1.39.0
 
 # DEVELOPMENT, NOTEBOOKS, & TESTING
