@@ -57,6 +57,8 @@ def test_analyze_endpoint_batch():
     assert data["total"] == 3
     assert len(data["predictions"]) == 3
     assert sum(data["distribution"].values()) == 3
+    assert data["predictions"][0]["model_type"] is not None
+    assert len(data["predictions"][0]["top_3_emotions"]) == 3
 
 
 def test_analyze_endpoint_over_limit_returns_422():

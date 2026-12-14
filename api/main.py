@@ -42,6 +42,16 @@ app = FastAPI(
 )
 
 
+def _to_prediction_response(result: dict, model_type: str) -> PredictionResponse:
+    """Populate model_type and top_3_emotions consistently across endpoints."""
+    enriched = dict(result)
+    enriched["model_type"] = model_type
+    probs = enriched.get("probabilities", {})
+    top_3 = sorted(probs.items(), key=lambda x: x[1], reverse=True)[:3]
+    enriched["top_3_emotions"] = [{"emotion": k, "probability": round(v, 4)} for k, v in top_3]
+    return PredictionResponse(**enriched)
+
+
 @app.get("/")
 def root() -> dict:
     """Root endpoint providing API metadata and available routes."""
@@ -50,7 +60,7 @@ def root() -> dict:
         "version": "2.0.0",
         "docs": "/docs",
         "health": "/health",
-        "endpoints": ["GET /", "GET /health", "POST /predict", "POST /analyze"],
+        "endpoints": ["GET /", "GET /health", "POST /predict", "POST /predict/batch", "POST /analyze"],
     }
 
 
@@ -71,11 +81,7 @@ def predict(request: PredictionRequest) -> PredictionResponse:
     """Predict emotion and confidence scores for a single Arabic/Darija text."""
     predictor = get_predictor()
     result = predictor.predict_with_details(request.text)
-    result["model_type"] = predictor.model_type
-    probs = result.get("probabilities", {})
-    top_3 = sorted(probs.items(), key=lambda x: x[1], reverse=True)[:3]
-    result["top_3_emotions"] = [{"emotion": k, "probability": round(v, 4)} for k, v in top_3]
-    return PredictionResponse(**result)
+    return _to_prediction_response(result, predictor.model_type)
 
 
 @app.post("/predict/batch")
@@ -132,6 +138,6 @@ def analyze(request: AnalyzeRequest) -> AnalyzeResponse:
     predictor = get_predictor()
     non_empty = [t for t in request.texts if t and t.strip()]
     results = predictor.predict_batch(non_empty)
-    preds = [PredictionResponse(**r) for r in results]
+    preds = [_to_prediction_response(r, predictor.model_type) for r in results]
     dist = dict(Counter(p.emotion for p in preds))
     return AnalyzeResponse(total=len(preds), predictions=preds, distribution=dist)
