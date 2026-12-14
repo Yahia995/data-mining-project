@@ -4,7 +4,7 @@ import os
 import numpy as np
 import pandas as pd
 
-from src.features.tfidf_features import build_tfidf, load_tfidf_vectorizer
+from src.features.tfidf_features import build_tfidf, build_word_char_tfidf, load_tfidf_vectorizer
 from src.features.lexicon_features import (
     LEXICON_EMOTIONS,
     buckwalter_to_arabic,
@@ -64,3 +64,17 @@ def test_stylistic_features_shape():
     assert sty.shape == (2, 4)
     assert sty[0, 2] == 2.0  # two '!'
     assert sty[0, 3] == 1.0  # one emoji
+
+
+def test_word_char_tfidf_shape(tmp_path):
+    train = ["راني فرحان بزاف", "حزين جدا اليوم", "خايف من الامتحان", "فرحان والجو جميل"]
+    val = ["راني فرحان"]
+    test = ["حزين بزاف"]
+    vec_path = os.path.join(tmp_path, "wc_vec.pkl")
+    union, X_tr, X_val, X_te = build_word_char_tfidf(
+        train, val, test, word_max_features=100, char_max_features=200, save_path=vec_path
+    )
+    assert X_tr.shape[0] == 4
+    assert X_val.shape == (1, X_tr.shape[1])
+    assert X_te.shape == (1, X_tr.shape[1])
+    assert os.path.exists(vec_path)
