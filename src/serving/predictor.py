@@ -82,12 +82,14 @@ class SklearnPredictor(BasePredictor):
         scaler_path: str = "models/stylistic_scaler.pkl",
         lexicon_path: str = "data/external/arsel_lexicon.tsv",
         metadata_path: str = "data/processed/features/feature_metadata.json",
+        model_type: str = "sklearn",
     ) -> None:
         self.model_path = model_path
         self.vectorizer_path = vectorizer_path
         self.scaler_path = scaler_path
         self.lexicon_path = lexicon_path
         self.metadata_path = metadata_path
+        self._model_type = model_type
         self._model: Optional[Any] = None
         self._vectorizer: Optional[Any] = None
         self._scaler: Optional[Any] = None
@@ -145,7 +147,7 @@ class SklearnPredictor(BasePredictor):
 
     @property
     def model_type(self) -> str:
-        return "sklearn"
+        return self._model_type
 
     def _extract_features(self, text: str) -> Any:
         from scipy.sparse import csr_matrix, hstack
@@ -263,7 +265,6 @@ class ClassicalWordCharPredictor(BasePredictor):
     def predict_batch(self, texts: List[str]) -> List[Dict[str, Any]]:
         return [self.predict_with_details(t) for t in texts]
 
-
 class TransformerPredictor(BasePredictor):
     """Loads a fine-tuned HF transformer checkpoint (DziriBERT / MARBERTv2 / AraBERTv2)."""
 
@@ -351,7 +352,6 @@ class TransformerPredictor(BasePredictor):
 
     def predict_batch(self, texts: List[str]) -> List[Dict[str, Any]]:
         return [self.predict_with_details(t) for t in texts]
-
 
 class EnsemblePredictor(BasePredictor):
     """Loads three transformer predictors + stacking meta-learner.
@@ -442,7 +442,6 @@ class EnsemblePredictor(BasePredictor):
     def predict_batch(self, texts: List[str]) -> List[Dict[str, Any]]:
         return [self.predict_with_details(t) for t in texts]
 
-
 def load_predictor(model_type: Optional[str] = None) -> BasePredictor:
     """Factory: returns a predictor based on PREDICTOR_TYPE env var.
 
@@ -459,6 +458,12 @@ def load_predictor(model_type: Optional[str] = None) -> BasePredictor:
             return p
         # fallback to single transformer
         p = TransformerPredictor()
+        if p.available:
+            return p
+        p = SklearnPredictor(
+            model_path="models/stacking_ensemble.pkl",
+            model_type="ensemble",
+        )
         if p.available:
             return p
         return SklearnPredictor()

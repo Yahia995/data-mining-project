@@ -31,6 +31,7 @@ from src.preprocessing.arabic_cleaner import process_dataframe
 from src.preprocessing.split import split_dataset
 from src.features.build_features import build_feature_pipeline
 from src.mining.train import train_and_select_models
+from src.mining.train_improved import train_word_char_model
 
 # Set up clean logging format
 logging.basicConfig(
@@ -108,6 +109,7 @@ def run_pipeline(force_download: bool = False, skip_train: bool = False) -> None
     if not skip_train:
         logger.info("Step 6/%d: Training candidate models & selecting best classifier...", total_steps)
         train_and_select_models()
+        train_word_char_model()
 
     elapsed = time.perf_counter() - start_time
     logger.info("=" * 60)

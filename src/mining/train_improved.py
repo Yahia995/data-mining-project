@@ -57,6 +57,58 @@ def _upsert_experiment_rows(log_path: str, new_rows: List[Dict[str, Any]]) -> No
         writer.writerows(merged)
 
 
+def train_word_char_model(
+    processed_dir: str = "data/processed",
+    models_dir: str = "models",
+    random_state: int = 42,
+) -> Dict[str, Any]:
+    """Train and save the upgraded Word+Char ComplementNB serving model."""
+    train_df = pd.read_csv(os.path.join(processed_dir, "train.csv"))
+    val_df = pd.read_csv(os.path.join(processed_dir, "val.csv"))
+    test_df = pd.read_csv(os.path.join(processed_dir, "test.csv"))
+
+    y_train = train_df["emotion"].astype(str).to_numpy()
+    y_val = val_df["emotion"].astype(str).to_numpy()
+    y_test = test_df["emotion"].astype(str).to_numpy()
+    labels = sorted(np.unique(y_train).tolist())
+
+    os.makedirs(models_dir, exist_ok=True)
+    _, X_tr_wc, X_va_wc, X_te_wc = build_word_char_tfidf(
+        train_df["text_clean"].fillna("").tolist(),
+        val_df["text_clean"].fillna("").tolist(),
+        test_df["text_clean"].fillna("").tolist(),
+        save_path=os.path.join(models_dir, "tfidf_wordchar_vectorizer.pkl"),
+    )
+
+    best_cnb, best_alpha, best_val = None, 0.3, -1.0
+    for alpha in (0.1, 0.3, 0.5, 1.0):
+        cnb = ComplementNB(alpha=alpha)
+        cnb.fit(X_tr_wc, y_train)
+        val_metrics = compute_metrics(y_val, cnb.predict(X_va_wc), labels)
+        if val_metrics["macro_f1"] > best_val:
+            best_val = val_metrics["macro_f1"]
+            best_alpha = alpha
+            best_cnb = cnb
+
+    with open(os.path.join(models_dir, "complement_nb_wordchar.pkl"), "wb") as f:
+        pickle.dump(best_cnb, f)
+
+    test_metrics = compute_metrics(y_test, best_cnb.predict(X_te_wc), labels)
+    logger.info(
+        "EXP-024 ComplementNB_WordChar (alpha=%s) | Val F1=%.4f | Test Acc=%.4f | Test F1=%.4f",
+        best_alpha,
+        best_val,
+        test_metrics["accuracy"],
+        test_metrics["macro_f1"],
+    )
+    return {
+        "model": best_cnb,
+        "alpha": best_alpha,
+        "val_macro_f1": best_val,
+        "test_metrics": test_metrics,
+    }
+
+
 def train_improved_models(
     processed_dir: str = "data/processed",
     models_dir: str = "models",
@@ -121,6 +173,23 @@ def train_improved_models(
     ]
 
     # ── 2. EXP-025: Regularized Transformer Stacking Meta-Learner ────────────
+    ensemble_paths = [
+        os.path.join(models_dir, "dziribert_best", "oof_proba.npy"),
+        os.path.join(models_dir, "marbertv2_best", "oof_proba.npy"),
+        os.path.join(models_dir, "arabertv2_best", "oof_proba.npy"),
+        os.path.join(models_dir, "dziribert_best", "test_proba.npy"),
+        os.path.join(models_dir, "marbertv2_best", "test_proba.npy"),
+        os.path.join(models_dir, "arabertv2_best", "test_proba.npy"),
+    ]
+    if not all(os.path.exists(path) for path in ensemble_paths):
+        logger.info("EXP-025 skipped: transformer OOF/test probability artifacts are unavailable.")
+        _upsert_experiment_rows(exp_log_path, new_rows)
+        return {
+            "cnb_wordchar": cnb_test_m,
+            "stacking_regularized": None,
+            "best_meta_c": None,
+            "best_cnb_alpha": best_alpha,
+        }
     dz_oof = np.load(os.path.join(models_dir, "dziribert_best", "oof_proba.npy"))
     ma_oof = np.load(os.path.join(models_dir, "marbertv2_best", "oof_proba.npy"))
     ar_oof = np.load(os.path.join(models_dir, "arabertv2_best", "oof_proba.npy"))

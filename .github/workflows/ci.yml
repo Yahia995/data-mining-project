@@ -50,6 +50,9 @@ jobs:
           test -f models/best_model.pkl
           test -f models/tfidf_vectorizer.pkl
           test -f models/stylistic_scaler.pkl
+          test -f models/complement_nb_wordchar.pkl
+          test -f models/tfidf_wordchar_vectorizer.pkl
+          test -f models/stacking_ensemble.pkl
 
       - name: Run Test Suite
         env:
