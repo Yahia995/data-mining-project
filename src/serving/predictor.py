@@ -197,6 +197,73 @@ class SklearnPredictor(BasePredictor):
         return [self.predict_with_details(t) for t in texts]
 
 
+class ClassicalWordCharPredictor(BasePredictor):
+    """Upgraded CPU-fast classical predictor using Word (1,2) + Char_wb (2,5) TF-IDF + ComplementNB."""
+
+    def __init__(
+        self,
+        model_path: str = "models/complement_nb_wordchar.pkl",
+        vectorizer_path: str = "models/tfidf_wordchar_vectorizer.pkl",
+    ) -> None:
+        self.model_path = model_path
+        self.vectorizer_path = vectorizer_path
+        self._model: Optional[Any] = None
+        self._vectorizer: Optional[Any] = None
+        self._classes: List[str] = []
+        self._load()
+
+    def _load(self) -> None:
+        if not (os.path.exists(self.model_path) and os.path.exists(self.vectorizer_path)):
+            return
+        with open(self.model_path, "rb") as f:
+            self._model = pickle.load(f)
+        with open(self.vectorizer_path, "rb") as f:
+            self._vectorizer = pickle.load(f)
+        self._classes = [str(c) for c in self._model.classes_]
+
+    @property
+    def available(self) -> bool:
+        return self._model is not None and self._vectorizer is not None and len(self._classes) > 0
+
+    @property
+    def classes_(self) -> List[str]:
+        return self._classes
+
+    @property
+    def model_type(self) -> str:
+        return "classical_v2"
+
+    def predict(self, text: str) -> str:
+        clean = normalize_arabic_text(str(text)) if text else ""
+        X = self._vectorizer.transform([clean])
+        return str(self._model.predict(X)[0])
+
+    def predict_proba(self, text: str) -> Dict[str, float]:
+        clean = normalize_arabic_text(str(text)) if text else ""
+        X = self._vectorizer.transform([clean])
+        probs = self._model.predict_proba(X)[0]
+        return {cls: round(float(p), 4) for cls, p in zip(self._classes, probs)}
+
+    def predict_with_details(self, text: str) -> Dict[str, Any]:
+        clean = normalize_arabic_text(str(text)) if text else ""
+        X = self._vectorizer.transform([clean])
+        pred = str(self._model.predict(X)[0])
+        probs_arr = self._model.predict_proba(X)[0]
+        probs = {cls: round(float(p), 4) for cls, p in zip(self._classes, probs_arr)}
+        confidence = round(float(np.max(probs_arr)), 4)
+        return {
+            "text": text,
+            "emotion": pred,
+            "confidence": confidence,
+            "uncertain": confidence < 0.5,
+            "probabilities": probs,
+            "top_features": [],
+        }
+
+    def predict_batch(self, texts: List[str]) -> List[Dict[str, Any]]:
+        return [self.predict_with_details(t) for t in texts]
+
+
 class TransformerPredictor(BasePredictor):
     """Loads a fine-tuned HF transformer checkpoint (DziriBERT / MARBERTv2 / AraBERTv2)."""
 
@@ -398,6 +465,12 @@ def load_predictor(model_type: Optional[str] = None) -> BasePredictor:
 
     if model_type == "transformer":
         p = TransformerPredictor()
+        if p.available:
+            return p
+        return SklearnPredictor()
+
+    if model_type == "classical_v2":
+        p = ClassicalWordCharPredictor()
         if p.available:
             return p
         return SklearnPredictor()

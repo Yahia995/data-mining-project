@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 import os
 import sys
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, ROOT)
@@ -26,6 +26,7 @@ import streamlit as st
 
 from src.serving.predictor import (
     BasePredictor,
+    ClassicalWordCharPredictor,
     EnsemblePredictor,
     SklearnPredictor,
     TransformerPredictor,
@@ -54,9 +55,10 @@ COMPARISON_MD = os.path.join(ROOT, "docs/reports/model_upgrade_comparison.md")
 DZIRIBERT_RESULTS_MD = os.path.join(ROOT, "docs/reports/dziribert_results.md")
 
 MODEL_CHOICES = [
-    "Transformer (DziriBERT)",
-    "Transformer Ensemble (3 models)",
-    "Legacy (Logistic Regression)",
+    "Transformer Ensemble (3 models — 76.4% Acc)",
+    "Transformer (DziriBERT — 71.9% Acc)",
+    "Classical Upgraded (Word+Char ComplementNB — 62.6% Acc)",
+    "Legacy (Logistic Regression — 53.6% Acc)",
 ]
 
 
@@ -132,9 +134,10 @@ model_choice = st.sidebar.radio(
 )
 
 choice_to_type = {
-    "Transformer (DziriBERT)": "transformer",
-    "Transformer Ensemble (3 models)": "ensemble",
-    "Legacy (Logistic Regression)": "sklearn",
+    "Transformer Ensemble (3 models — 76.4% Acc)": "ensemble",
+    "Transformer (DziriBERT — 71.9% Acc)": "transformer",
+    "Classical Upgraded (Word+Char ComplementNB — 62.6% Acc)": "classical_v2",
+    "Legacy (Logistic Regression — 53.6% Acc)": "sklearn",
 }
 model_type = choice_to_type[model_choice]
 
@@ -280,6 +283,18 @@ with tab_eval:
                 }),
                 hide_index=True, use_container_width=True,
             )
+
+    st.markdown("---")
+    st.markdown("## Visual Progression & Confusion Matrix")
+    c_img1, c_img2 = st.columns(2, gap="large")
+    with c_img1:
+        comp_png = os.path.join(FIG_DIR, "model_comparison.png")
+        if os.path.exists(comp_png):
+            st.image(comp_png, caption="Model Progression (Classical Word+Char vs Transformers vs Regularized Stacking)")
+    with c_img2:
+        cm_png = os.path.join(FIG_DIR, "confusion_matrix_best.png")
+        if os.path.exists(cm_png):
+            st.image(cm_png, caption="Normalized Confusion Matrix — Regularized Stacking Ensemble (76.4% Acc)")
 
     st.markdown("---")
     st.markdown("## Model Comparison Report")

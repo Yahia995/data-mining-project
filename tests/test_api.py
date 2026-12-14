@@ -98,3 +98,21 @@ def test_emotion_predictor_edge_cases():
     details = predictor.predict_with_details("كلمة غير معروفة")
     assert "uncertain" in details
     assert details["uncertain"] is (details["confidence"] < 0.5)
+
+
+def test_serving_classical_v2_and_ensemble():
+    from src.serving.predictor import load_predictor
+
+    cnb_pred = load_predictor("classical_v2")
+    assert cnb_pred.available
+    assert cnb_pred.model_type == "classical_v2"
+    res = cnb_pred.predict_with_details("الحمد لله فرحت بزاف")
+    assert res["emotion"] in set(cnb_pred.classes_)
+    assert len(res["probabilities"]) == 6
+
+    ens_pred = load_predictor("ensemble")
+    assert ens_pred.available
+    assert ens_pred.model_type == "ensemble"
+    res_e = ens_pred.predict_with_details("الحمد لله فرحت بزاف")
+    assert res_e["emotion"] in set(ens_pred.classes_)
+    assert len(res_e["probabilities"]) == 6
