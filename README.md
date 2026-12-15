@@ -18,7 +18,7 @@
 - [3. Datasets & Critical Data Quality Discovery](#-3-datasets--critical-data-quality-discovery)
 - [4. System Architecture](#-4-system-architecture)
 - [5. Modeling Progression & Verified Results](#-5-modeling-progression--verified-results)
-- [6. Guide d'Utilisation & Manuel de Test (Pour l'Enseignant(e))](#-6-guide-dutilisation--manuel-de-test-pour-lenseignante)
+- [6. Guide d'Utilisation & Manuel de Test ](#-6-guide-dutilisation--manuel)
   - [6.1 Installation Rapide](#61-installation-rapide)
   - [6.2 Tester le Dashboard Interactif (Streamlit)](#62-tester-le-dashboard-interactif-streamlit)
   - [6.3 Tester l'API REST (FastAPI & Swagger)](#63-tester-lapi-rest-fastapi--swagger)
@@ -345,8 +345,6 @@ data-mining-project/
 │   ├── methodology/                   # methodology.md, dataset_evaluation.md, data_contract.md
 │   ├── experiments/experiment_log.csv # Audited log of all 19 completed experiments
 │   ├── reports/                       # Gate G2–G7 sign-offs, quality report, PNG charts
-│   ├── phase1/                        # Phase 1 HTML/CSS academic report templates
-│   └── Phase1_Presentation_Academic_Expert.{pptx,pdf} # 10-slide Phase 1 defense deck
 │
 ├── scripts/                           # Helper utilities (download_models, upload_model_to_hf, linear_cli, etc.)
 └── tests/                             # 7 test files (63 collected tests covering all modules & API)
@@ -361,5 +359,4 @@ data-mining-project/
 | **Yahia Achouri** | [@Yahia995](https://github.com/Yahia995) | Data acquisition, pipeline engineering, transformer fine-tuning, classical ML |
 | **Mohamed Bouchoucha** | [@mohamed-bouchoucha](https://github.com/mohamed-bouchoucha) | Data quality & contract, feature engineering, model upgrades, evaluation, API & dashboard |
 
-- **Academic Presentation (10 slides):** [`docs/Phase1_Presentation_Academic_Expert.pdf`](docs/Phase1_Presentation_Academic_Expert.pdf) ([editable PPTX](docs/Phase1_Presentation_Academic_Expert.pptx))
 - **License:** [MIT License](LICENSE)
