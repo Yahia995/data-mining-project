@@ -1,106 +1,58 @@
-# 🧠 Arabic Emotion Detection Pipeline
+# 🧠 Arabic Emotion Detection Pipeline (Algerian Darija)
 
-> End-to-end data pipeline for emotion detection in Arabic text (Algerian Darija), from data acquisition through ML evaluation to a lightweight API and dashboard.
+> **End-to-end, gate-driven Data Mining & NLP pipeline** for emotion classification in Algerian Darija social-media text — from automated ingestion and a 14-rule Data Contract to classical ML, fine-tuned Arabic Transformers (**DziriBERT**, **MARBERTv2**, **AraBERTv2**), a **76.43% accuracy** regularized stacking ensemble, a **FastAPI** REST service, and an interactive **Streamlit** dashboard.
 
-[![Python 3.11](https://img.shields.io/badge/python-3.11-blue.svg)](https://www.python.org/downloads/release/python-3110/)
+[![Python 3.11](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/release/python-3110/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.115.0-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+[![Streamlit](https://img.shields.io/badge/Streamlit-1.39.0-FF4B4B?logo=streamlit&logoColor=white)](https://streamlit.io/)
+[![PyTorch](https://img.shields.io/badge/PyTorch-2.6.0-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org/)
+[![Tests](https://img.shields.io/badge/Pytest-63%20passed-10B981?logo=pytest&logoColor=white)](tests/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 ---
 
 ## 📋 Table of Contents
 
-- [Research Question](#-research-question)
-- [Dataset Description](#-dataset-description)
-- [Methodology Overview](#-methodology-overview)
-- [Architecture](#-architecture)
-- [Results Summary](#-results-summary)
-- [Setup Instructions](#-setup-instructions)
-- [Project Structure](#-project-structure)
-- [Running the Pipeline](#-running-the-pipeline)
-- [Starting the API & Dashboard](#-starting-the-api--dashboard)
-- [Running Tests](#-running-tests)
-- [Docker Instructions](#-docker-instructions)
-- [Team Members](#-team-members)
-- [License](#-license)
+- [1. Project Overview & Research Question](#-1-project-overview--research-question)
+- [2. End-to-End Methodology & Quality Gates](#-2-end-to-end-methodology--quality-gates)
+- [3. Datasets & Critical Data Quality Discovery](#-3-datasets--critical-data-quality-discovery)
+- [4. System Architecture](#-4-system-architecture)
+- [5. Modeling Progression & Verified Results](#-5-modeling-progression--verified-results)
+- [6. Guide d'Utilisation & Manuel de Test (Pour l'Enseignant(e))](#-6-guide-dutilisation--manuel-de-test-pour-lenseignante)
+  - [6.1 Installation Rapide](#61-installation-rapide)
+  - [6.2 Tester le Dashboard Interactif (Streamlit)](#62-tester-le-dashboard-interactif-streamlit)
+  - [6.3 Tester l'API REST (FastAPI & Swagger)](#63-tester-lapi-rest-fastapi--swagger)
+  - [6.4 Reproduire le Pipeline & Lancer les Tests](#64-reproduire-le-pipeline--lancer-les-tests)
+  - [6.5 Déploiement Docker](#65-déploiement-docker)
+- [7. Complete Repository Map](#-7-complete-repository-map)
+- [8. Team & Academic Deliverables](#-8-team--academic-deliverables)
 
 ---
 
-## 🔬 Research Question
+## 🔬 1. Project Overview & Research Question
 
-> *Can we build a reproducible data pipeline that automatically classifies emotions in Arabic social-media text, and can we analyze how emotional patterns differ across emotion categories, identifying which emotions are reliably detectable and which remain ambiguous?*
+> *Can we build a reproducible data mining pipeline that automatically classifies emotions in Algerian Darija social-media text across the 6 Ekman categories, and identify which emotions are reliably detectable versus linguistically ambiguous?*
 
-For the full operational decomposition, theoretical foundations, and ambiguity hypotheses, see the complete [Methodology & Research Question Specification](docs/methodology/methodology.md).
+### Why Algerian Darija Is Challenging
+- **No standardized orthography:** Social-media users write the same word with multiple spellings or elongated letters (e.g., `فرحاااان` vs `فرحان`).
+- **Code-switching & Arabizi:** Comments mix Arabic script, French borrowings, and Latinized Arabic (`3`, `7`, `9`).
+- **Resource scarcity:** Standard Arabic (MSA) lexicons and models underperform on North African dialectal text.
 
----
-
-## 📊 Dataset Description
-
-### Candidate Evaluation & Dataset Selection
-
-Before constructing the pipeline, candidate corpora were formally evaluated across seven feasibility dimensions (dialectal relevance, class balance, taxonomy alignment, programmatic accessibility, annotation rigor, ML feasibility, and licensing) documented in the [Dataset Evaluation & Selection Report](docs/methodology/dataset_evaluation.md):
-
-| Candidate Dataset | Samples | Dialect | Taxonomy | Access | Decision / Role |
-|---|:---:|---|---|---|---|
-| **Dz-Emotion** | 6,000 | Algerian Darija | 6 Ekman (balanced) | HuggingFace Hub | ✅ **Confirmed Primary** (Score: 94.5/100) |
-| **ArSEL Lexicon** | 32,000+ | Modern Standard & Dialectal | 8 Plutchik emotions | GitHub | ✅ **Confirmed Supplementary** (Feature Engineering) |
-| **SemEval-2018 Task 1 E-c** | 4,381 | MSA & mixed regional | 11 emotions (multi-label) | CodaLab / HF | ✅ **Confirmed Secondary** (Cross-dialect benchmark) |
-| **AETD** | 10,065 | Egyptian Arabic | 7 emotions + None | GitHub / Kaggle | ❌ **Rejected** (Severe class skew & uncurated access) |
-
-> For the comprehensive evaluation framework, multi-criteria decision matrix, and formal data contract schemas, see the complete [Dataset Evaluation & Selection Report](docs/methodology/dataset_evaluation.md).
-
-### Primary Dataset — Dz-Emotion
-
-| Property       | Detail                                              |
-|----------------|-----------------------------------------------------|
-| **Source**      | [HuggingFace Hub](https://huggingface.co/datasets/Houdna-khilouf/Dz-Emotion) (`Houdna-khilouf/Dz-Emotion`) |
-| **Authors**     | Houdna Khilouf et al.                               |
-| **Language**    | Algerian Darija (Arabic dialect)                     |
-| **Size**        | 6,000 rows advertised; **2,800 unique** after removing 3,199 exact duplicates and 1 null (see [Data Quality Report](docs/reports/data_quality_report.md)) |
-| **Emotions**    | 6 Ekman emotions — Anger, Disgust, Fear, Happiness, Sadness, Surprise |
-| **Balance**     | Advertised as 1,000 per class; after deduplication still near-balanced (444–481 per class) |
-| **License**     | Academic / research use (no explicit open-source license on HuggingFace) |
-
-> **Note:** The raw dataset is **not** committed to the repository. It is downloaded programmatically via the ingestion script.
-
-### Supplementary Resource — ArSEL Lexicon
-
-- **Source:** [GitHub — Husseinjd/ArSEL](https://github.com/Husseinjd/ArSEL)
-- **Description:** 32,000+ Arabic lemmas scored on 8 Plutchik emotions (anger, anticipation, disgust, fear, joy, sadness, surprise, trust)
-- **Usage:** Lexicon-based emotion feature engineering (mitigating dialectal vocabulary sparsity through lexical emotion density scores)
-
-### Secondary Evaluation Dataset — SemEval-2018 Task 1 (E-c Arabic)
-
-- **Source:** [CodaLab / HuggingFace](https://competitions.codalab.org/competitions/17751)
-- **Description:** 4,381 Arabic tweets annotated across 11 emotions (Mohammad et al.)
-- **Usage:** Cross-dataset and cross-dialect validation (benchmarking generalization from Algerian Darija to pan-Arabic / MSA text on intersecting Ekman categories)
+For the full theoretical decomposition, see [`docs/methodology/methodology.md`](docs/methodology/methodology.md).
 
 ---
 
-## 🧪 Methodology Overview
+## 🧪 2. End-to-End Methodology & Quality Gates
 
-The project follows a rigorous, gate-driven data mining methodology:
-
-1. **Problem Definition** — Formalize the research question and define measurable sub-questions ([`methodology.md`](docs/methodology/methodology.md))
-2. **Data Acquisition & Selection** — Formally evaluate candidate datasets ([`dataset_evaluation.md`](docs/methodology/dataset_evaluation.md)) and automate download from HuggingFace via reproducible ingestion script
-3. **Data Validation** — Validate raw data against a formal data contract (completeness, validity, uniqueness, format)
-4. **Data Quality Assessment** — Produce a comprehensive quality report covering 10 dimensions
-5. **Preprocessing** — Arabic-specific text normalization (diacritics removal, tatweel, character variant normalization, stopword removal)
-6. **Feature Engineering** — TF-IDF vectorization, ArSEL lexicon emotion scores, stylistic features
-7. **Data Splitting** — Stratified 70/15/15 train/validation/test split
-8. **Model Training** — Multiple classifiers: Majority Baseline → Logistic Regression → Naive Bayes → Linear SVM → Random Forest
-9. **Evaluation** — Accuracy, macro Precision/Recall/F1, per-class metrics, confusion matrices
-10. **Error Analysis** — Systematic investigation of misclassifications and emotion ambiguity
-11. **Deployment** — FastAPI prediction API + Streamlit dashboard
-
-### Quality Gates
+The project follows **CRISP-DM** with formal **Quality Gates (G2 → G7)** — no downstream stage proceeds until its gate report is verified and signed off:
 
 ```mermaid
 flowchart LR
-    G1["1. Problem Definition"] --> G2["2. Acquisition & Gate G2 (Data Quality)"]
+    G1["1. Problem Definition"] --> G2["2. Ingestion & Gate G2 (Data Quality)"]
     G2 --> G3["3. Cleaning, Split & Gate G3 (Reproducibility)"]
-    G3 --> G4["4. Feature Extraction (TF-IDF + ArSEL)"]
-    G4 --> G5["5. Model Training & Gate G5 (Mining Results)"]
-    G5 --> G6["6. Deployment & Gate G6 (Product Readiness)"]
+    G3 --> G4["4. Feature Engineering (TF-IDF + ArSEL)"]
+    G4 --> G5["5. Modeling & Gate G5 (Mining Results)"]
+    G5 --> G6["6. API, Dashboard & Gate G6 (Product Readiness)"]
     G6 --> G7["7. Clean-Clone Gate G7 (Final Verification)"]
 
     classDef stepStyle fill:#F8FAFC,stroke:#64748B,stroke-width:1.5px,color:#0F172A;
@@ -109,411 +61,305 @@ flowchart LR
     class G2,G3,G5,G6,G7 gateStyle;
 ```
 
-| Gate | Name                        | Purpose                                  |
-|------|-----------------------------|------------------------------------------|
-| G2   | Data Quality Gate           | Verify dataset passes quality thresholds |
-| G3   | Pipeline Reproducibility    | Ensure `run_pipeline.py` reproduces results |
-| G5   | Mining Results Gate         | Validate model results are interpretable |
-| G6   | Product Readiness Gate      | API and dashboard expose pipeline correctly |
-| G7   | Final Reproducibility Test  | Full clean-clone reproducibility check   |
+| Gate | Scope | Outcome | Report |
+|---|---|---|---|
+| **G2** | 10-dimension Data Quality Audit & 50-sample human spot check | ✅ **PASS** | [`docs/reports/data_quality_report.md`](docs/reports/data_quality_report.md) |
+| **G3** | Deterministic `run_pipeline.py` & feature pipeline reproducibility | ✅ **PASS** | [`docs/reports/reproducibility_gate_g3.md`](docs/reports/reproducibility_gate_g3.md) |
+| **G5** | Classical ML comparison, confusion analysis & explainability | ✅ **PASS** | [`docs/reports/mining_results_gate_g5.md`](docs/reports/mining_results_gate_g5.md) |
+| **G6** | `EmotionPredictor`, FastAPI, Streamlit & Docker readiness | ✅ **PASS** | [`docs/reports/product_readiness_gate_g6.md`](docs/reports/product_readiness_gate_g6.md) |
+| **G7** | Final clean-clone & CI verification | ✅ **PASS** | [`docs/reports/reproducibility_gate_g7.md`](docs/reports/reproducibility_gate_g7.md) |
 
 ---
 
-## 🏗 Architecture
+## 📊 3. Datasets & Critical Data Quality Discovery
 
-The system is designed with a clear separation between an automated, reproducible offline data mining pipeline and a containerized online serving and visualization layer:
+| Dataset | Role | Size | Source |
+|---|---|---|---|
+| **Dz-Emotion** | **Primary** (Algerian Darija, 6 Ekman classes) | 6,000 raw → **2,800 unique** | [HuggingFace Hub](https://huggingface.co/datasets/Houdna-khilouf/Dz-Emotion) |
+| **ArSEL Lexicon** | **Supplementary** (MSA/dialectal emotion scores) | 186 consolidated lemmas (GitHub sample) | [GitHub — Husseinjd/ArSEL](https://github.com/Husseinjd/ArSEL) |
+| **SemEval-2018 Task 1 (E-c Arabic)** | **Secondary** (cross-dialect generalization) | 1,518 test tweets (**798** single-label Ekman) | [HuggingFace / CodaLab](https://huggingface.co/datasets/SemEvalWorkshop/sem_eval_2018_task_1) |
+
+### Key Data Quality Finding (Gate G2)
+- During validation against our **14-rule Data Contract** (`VR-001` to `VR-042` in [`src/validation/contract.py`](src/validation/contract.py)), we discovered **3,199 exact `(Text, Label)` duplicates (53.32%)** and **1 null record** in the 6,000-row raw dataset.
+- Removing those duplicates prevented severe train/test leakage and yielded **2,800 clean, near-balanced records** (444–481 per class, max/min ratio **1.08:1**), split deterministically (`random_state=42`) into **Train (1,960)** / **Val (420)** / **Test (420)**.
+
+---
+
+## 🏗 4. System Architecture
 
 ```mermaid
 flowchart TD
-    %% External Data Sources
-    subgraph SOURCES["Data Sources & External Assets"]
-        HF["HuggingFace Hub: Houdna-khilouf/Dz-Emotion (6,000 rows → 2,800 unique)"]
-        ARSEL["ArSEL Emotion Lexicon: 32,000+ Arabic Lemmas"]
+    subgraph SOURCES["1. External Data Sources"]
+        HF["Dz-Emotion (HuggingFace Hub)"]
+        ARSEL["ArSEL Lexicon (GitHub)"]
+        SEMEVAL["SemEval-2018 Arabic (Cross-Dialect)"]
     end
 
-    %% Core Data Pipeline
-    subgraph PIPELINE["Core Data Mining Pipeline: run_pipeline.py"]
-        direction TB
+    subgraph OFFLINE["2. Reproducible Data & Mining Pipeline"]
+        INGEST["Ingestion (src/ingestion/download.py)"]
+        CONTRACT["14-Rule Data Contract (src/validation/contract.py)"]
+        CLEAN["Arabic Cleaner & 70/15/15 Split (src/preprocessing/)"]
+        FE["Features: Word+Char TF-IDF, ArSEL, Stylistic (src/features/)"]
+        CLASSICAL["Classical ML & Word+Char ComplementNB (src/mining/train*.py)"]
+        TRANS["Fine-Tuned Transformers: DziriBERT, MARBERTv2, AraBERTv2"]
+        STACK["Regularized Stacking Meta-Learner C=0.03 (18-dim OOF)"]
+        EVAL["Evaluation, Confusion Matrix & Explainability (src/evaluation/)"]
 
-        subgraph S1["1. Acquisition & Contract Validation"]
-            INGEST["Data Ingestion (src/ingestion/)"]
-            RAW_DIR[("Raw Storage: data/raw/")]
-            CONTRACT["Contract Validation & Gate G2 (src/validation/)"]
-
-            INGEST --> RAW_DIR
-            RAW_DIR --> CONTRACT
-        end
-
-        subgraph S2["2. Arabic Preprocessing & Splitting"]
-            NORM["Arabic Text Normalization (Diacritics, Tatweel, Orthography)"]
-            CLEAN_DATA[("Clean Dataset: dz_emotion_clean.csv")]
-            SPLIT["Stratified 70/15/15 Split (Gate G3)"]
-            SETS[("Train / Val / Test Sets: data/processed/")]
-
-            CONTRACT -->|"Validated Data"| NORM
-            NORM --> CLEAN_DATA
-            CLEAN_DATA --> SPLIT
-            SPLIT --> SETS
-        end
-
-        subgraph S3["3. Multi-Feature Engineering (src/features/)"]
-            TFIDF["TF-IDF Vectorization (N-Grams)"]
-            LEX["ArSEL Lexicon Scoring (8 Plutchik Emotions)"]
-            STYLE["Stylistic Profiler (Length, Punctuation, Emojis)"]
-            FUSION["Feature Fusion Matrix"]
-
-            SETS --> TFIDF
-            SETS --> LEX
-            SETS --> STYLE
-            TFIDF --> FUSION
-            LEX --> FUSION
-            STYLE --> FUSION
-        end
-
-        subgraph S4["4. Model Training & Optimization (src/mining/)"]
-            MODELS["Classifier Benchmark: Baseline · LogReg · Naive Bayes · Linear SVM · Random Forest"]
-            FUSION --> MODELS
-        end
-
-        subgraph S5["5. Evaluation & Analysis (src/evaluation/)"]
-            EVAL["Evaluation Engine: Accuracy, Macro-F1, Per-Class"]
-            MATRIX["Confusion Matrix & Ambiguity Analysis (Gate G5)"]
-            MODELS --> EVAL
-            EVAL --> MATRIX
-        end
+        INGEST --> CONTRACT --> CLEAN --> FE --> CLASSICAL --> EVAL
+        CLEAN --> TRANS --> STACK --> EVAL
     end
 
-    %% Model Artifacts
-    subgraph STORAGE["Artifact Registry"]
-        MODEL_REG[("Serialized Artifacts: models/")]
+    subgraph SERVING["3. Serving & User Applications"]
+        REG[("Model Registry (models/)")]
+        UNIFIED["Unified Serving Layer (src/serving/predictor.py)"]
+        API["FastAPI Backend (api/main.py): /, /health, /predict, /predict/batch, /analyze"]
+        DASH["Streamlit Dashboard (dashboard/app.py): Predict · Batch · Model"]
+
+        EVAL --> REG --> UNIFIED
+        UNIFIED --> API
+        UNIFIED --> DASH
     end
 
-    %% Serving & Deployment
-    subgraph SERVING["Serving & Application Layer (Docker Compose)"]
-        FASTAPI["FastAPI REST Backend (api/main.py): /predict, /analyze, /health"]
-        STREAMLIT["Streamlit Dashboard (dashboard/app.py): Live Prediction & Analytics"]
-        CLIENT["End Users & External Systems"]
-
-        FASTAPI <-->|"REST API / JSON"| STREAMLIT
-        CLIENT -->|"Interactive Dashboard"| STREAMLIT
-        CLIENT -->|"Direct API Inference"| FASTAPI
-    end
-
-    %% Cross-boundary connections
-    HF -->|"Automated Ingestion"| INGEST
-    ARSEL -->|"Lexical Emotion Mapping"| LEX
-    MATRIX -->|"Persist Best Model"| MODEL_REG
-    MODEL_REG -->|"Load Model & Pipeline"| FASTAPI
-    MODEL_REG -.->|"Performance Visuals"| STREAMLIT
-
-    %% Styling & Theme
-    classDef sourceStyle fill:#EEF2FF,stroke:#4F46E5,stroke-width:1.5px,color:#1E1B4B;
-    classDef stepStyle fill:#F8FAFC,stroke:#64748B,stroke-width:1.5px,color:#0F172A;
-    classDef storeStyle fill:#FEF3C7,stroke:#D97706,stroke-width:1.5px,color:#78350F;
-    classDef featStyle fill:#ECFDF5,stroke:#059669,stroke-width:1.5px,color:#064E3B;
-    classDef modelStyle fill:#FDF4FF,stroke:#C026D3,stroke-width:1.5px,color:#701A75;
-    classDef appStyle fill:#F0FDF4,stroke:#16A34A,stroke-width:2px,color:#14532D;
-    classDef clientStyle fill:#EFF6FF,stroke:#2563EB,stroke-width:2px,color:#1E3A8A;
-
-    class HF,ARSEL sourceStyle;
-    class INGEST,CONTRACT,NORM,SPLIT stepStyle;
-    class RAW_DIR,CLEAN_DATA,SETS,MODEL_REG storeStyle;
-    class TFIDF,LEX,STYLE,FUSION featStyle;
-    class MODELS,EVAL,MATRIX modelStyle;
-    class FASTAPI,STREAMLIT appStyle;
-    class CLIENT clientStyle;
+    HF --> INGEST
+    ARSEL --> FE
+    SEMEVAL -.-> EVAL
 ```
 
 ---
 
-## 📈 Results Summary
+## 📈 5. Modeling Progression & Verified Results
 
-All models were trained on the stratified training split (`N = 1,960`), tuned on the validation split (`N = 420`), and evaluated on the held-out test split (`N = 420`) of the deduplicated `Dz-Emotion` dataset (`N = 2,800`, see [`docs/experiments/experiment_log.csv`](docs/experiments/experiment_log.csv)):
+All models were trained on the same stratified training set (`N = 1,960`) and evaluated on the held-out test set (`N = 420`, `random_state = 42`). Full logs are in [`docs/experiments/experiment_log.csv`](docs/experiments/experiment_log.csv).
 
-| Exp ID | Model | Features | Test Accuracy | Test Macro F1 | Notes |
-|---|---|---|---:|---:|---|
-| Exp ID | Model | Phase | Features | Test Accuracy | Test Macro F1 | Notes |
-|---|---|---|---|---:|---:|---|
-| EXP-001 | Majority Baseline | Existing | none | 17.14% | 0.0488 | Always predicts `happy` |
-| EXP-002 | Logistic Regression (`C=5.0`) | Existing | TF-IDF (1–2g) | 51.90% | 0.5270 | Strong linear baseline |
-| EXP-003 | Multinomial Naive Bayes (`alpha=0.5`) | Existing | TF-IDF (1–2g) | **54.05%** | 0.5392 | Competitive sparse baseline |
-| EXP-004 | Linear SVM (`C=1.0`, calibrated) | Existing | TF-IDF (1–2g) | 51.43% | 0.5153 | Calibrated probabilities |
-| EXP-005 | Random Forest (`n_estimators=200`) | Existing | TF-IDF + ArSEL + Stylistic | 45.48% | 0.4601 | Non-linear Gini importances |
-| EXP-006 | Logistic Regression Combined (`C=5.0`) | Existing | TF-IDF + ArSEL + Stylistic | 53.57% | 0.5393 | Strong classical baseline |
-| EXP-007 | StackingEnsemble | Phase 1 | TF-IDF + ArSEL + Stylistic | 54.76% | 0.5482 | Calibrated base + LR meta |
-| EXP-008 | OvR_Best | Phase 2 | TF-IDF + ArSEL + Stylistic | 53.33% | 0.5360 | One-vs-Rest GridSearchCV |
-| EXP-009 | OvO_Best | Phase 2 | TF-IDF + ArSEL + Stylistic | 53.10% | 0.5362 | One-vs-One GridSearchCV |
-| EXP-010 | LogisticRegression_balanced | Phase 3 | TF-IDF + ArSEL + Stylistic | 53.81% | 0.5404 | class_weight='balanced' |
-| EXP-011 | MARBERTv2 | Phase 4 | raw_text_subword_max128 | 71.43% | 0.7162 | Fine-tuned UBC-NLP/MARBERTv2 |
-| **EXP-016** | **DziriBERT** | **Phase 4 (revised)** | **raw_text_subword_max128** | **TBD** | **TBD** | **Fine-tuned alger-ia/dziribert + Focal Loss + Label Smoothing** |
-| EXP-01X | TransformerStackingEnsemble | Phase 6 | 3× transformer probas (18-dim) | TBD | TBD | DziriBERT + MARBERTv2 + AraBERTv2 + LR meta |
+| Stage | Exp ID | Model | Features | Val / OOF F1 | Test Accuracy | Test Macro F1 |
+|---|---|---|---|---:|---:|---:|
+| **Baseline** | `EXP-001` | `MajorityBaseline` | none | 0.0488 | 17.14% | 0.0488 |
+| **Classical** | `EXP-002` | `LogisticRegression (C=5.0)` | Word TF-IDF (1–2g) | 0.5162 | 51.90% | 0.5270 |
+| **Classical** | `EXP-003` | `MultinomialNB (alpha=0.5)` | Word TF-IDF (1–2g) | 0.4963 | 54.05% | 0.5392 |
+| **Classical** | `EXP-006` | `LogisticRegression_Combined` | Word TF-IDF + ArSEL + Stylistic | 0.5207 | 53.57% | 0.5393 |
+| **Classical** | `EXP-007` | `StackingEnsemble (Classical)` | Word TF-IDF + ArSEL + Stylistic | 0.5270 | 54.76% | 0.5482 |
+| **Classical v2** | **`EXP-024`** | **`ComplementNB_WordChar (alpha=0.1)`** | **Word (1–2g) + `char_wb` (2–5g) TF-IDF** | **0.6069** | **62.62%** | **0.6200** |
+| **Transformer** | `EXP-022` | `AraBERTv2` (`aubmindlab/bert-base-arabertv2`) | Subword `max_length=128`, Focal Loss | 0.6800 | 64.29% | 0.6358 |
+| **Transformer** | `EXP-021` | `MARBERTv2` (`UBC-NLP/MARBERTv2`) | Subword `max_length=128`, Focal Loss | 0.7100 | 70.71% | 0.7112 |
+| **Transformer** | `EXP-020` | `DziriBERT` (`alger-ia/dziribert`) | Subword `max_length=128`, Focal Loss | 0.7200 | 71.90% | 0.7211 |
+| **Ensemble v1** | `EXP-023` | `StackingEnsemble (C=1.0)` | 18-dim OOF probas (3 Transformers) | 0.7500 | 74.00% | 0.7469 |
+| **Ensemble v2 (Best)** | **`EXP-025`** | **`StackingEnsemble_Regularized (C=0.03)`** | **18-dim OOF probas (5-fold CV tuned)** | **0.7608** | **76.43%** | **0.7678** |
 
-> **Key Finding:** After the full upgrade stack, **DziriBERT** (Phase 4, Focal Loss + Label Smoothing) is the new deployment candidate, with the **Transformer Stacking Ensemble** (Phase 6) as a potential further improvement. See [`docs/reports/model_upgrade_comparison.md`](docs/reports/model_upgrade_comparison.md) for the full comparison.
+### Key Scientific Insights
+1. **Subword Character N-Grams Boost Classical Darija NLP:** Adding `char_wb (2, 5)` n-grams with `ComplementNB` boosted the CPU-fast classical model by **+7.86 pp accuracy** (`54.76%` → `62.62%`).
+2. **Algerian Pretraining + Focal Loss:** Fine-tuning `alger-ia/dziribert` with Focal Loss (`gamma=2.0`) + Label Smoothing (`0.1`) outperformed MSA-oriented `AraBERTv2` by **+8.53 pp Macro F1**.
+3. **L2-Regularized Stacking Wins:** Tuning the meta-learner regularization (`C=0.03` via 5-fold OOF-CV) pushed the 3-transformer ensemble to **76.43% Accuracy / 0.7678 Macro F1**.
+4. **Reliable vs. Ambiguous Emotions:** `happy` (0.91 F1 in ensemble), `fear` (0.86), and `sadness` (0.84) are reliably detected, whereas `anger` (0.57) and `disgust` (0.65) overlap lexically in Darija (see [`notebooks/05-model-comparison.ipynb`](notebooks/05-model-comparison.ipynb) and [`notebooks/06-error-analysis.ipynb`](notebooks/06-error-analysis.ipynb)).
+5. **Cross-Dialect Transfer (`SemEval-2018`):** Evaluating the Dz-Emotion model zero-shot on SemEval-2018 Arabic (`N = 798` single-label Ekman tweets) yielded **31.95% Accuracy / 0.2343 Macro F1**, confirming dialect specificity ([`notebooks/08-cross-dataset.ipynb`](notebooks/08-cross-dataset.ipynb)).
+
+| Model Progression | Confusion Matrix (Best Ensemble) |
+|:---:|:---:|
+| ![Model Comparison](docs/reports/model_comparison.png) | ![Confusion Matrix](docs/reports/confusion_matrix_best.png) |
 
 ---
 
-## ⚙ Setup Instructions
+## 🎓 6. Guide d'Utilisation & Manuel de Test (Pour l'Enseignant(e))
 
-### Prerequisites
+Ce guide permet à l'évaluateur / enseignant(e) d'installer, lancer et tester **tous les modèles**, le **dashboard interactif Streamlit** et l'**API REST FastAPI** en quelques minutes.
 
-- **Python** 3.11+
-- **pip** (or a virtualenv manager)
-- **Git**
-- **Docker** & **Docker Compose** *(optional, for containerized deployment)*
+### 6.1 Installation Rapide
 
-### Installation
-
-```bash
-# 1. Clone the repository
+```powershell
+# 1. Cloner le dépôt et entrer dans le dossier
 git clone https://github.com/Yahia995/data-mining-project.git
 cd data-mining-project
 
-# 2. Create and activate a virtual environment
-python -m venv venv
+# 2. Créer et activer l'environnement virtuel
+python -m venv .venv
+.venv\Scripts\activate          # Windows PowerShell
+# source .venv/bin/activate     # macOS / Linux
 
-# On Windows
-venv\Scripts\activate
-
-# On macOS / Linux
-source venv/bin/activate
-
-# 3. Install dependencies
+# 3. Installer les dépendances épinglées
 pip install -r requirements.txt
 ```
 
----
-
-## 📁 Project Structure
-
-```
-data-mining-project/
-├── README.md                    # This file
-├── LICENSE                      # MIT License
-├── .gitignore                   # Git ignore rules
-├── requirements.txt             # Python dependencies (pinned)
-├── run_pipeline.py              # Single-command pipeline orchestrator
-├── Dockerfile                   # Docker image definition
-├── docker-compose.yml           # Multi-service orchestration
-│
-├── docs/                        # Documentation
-│   ├── architecture/            # Architecture diagrams & decisions
-│   ├── methodology/             # Methodology & evaluation specifications
-│   │   ├── methodology.md       # Research question & data mining methodology
-│   │   └── dataset_evaluation.md # Formal candidate dataset evaluation & selection
-│   ├── experiments/             # Experiment log (CSV + notes)
-│   └── reports/                 # Data quality report, gate reviews
-│
-├── data/                        # Data directory (gitignored)
-│   ├── raw/                     # Raw downloaded dataset
-│   ├── processed/               # Cleaned & split data
-│   └── external/                # ArSEL lexicon, external resources
-│
-├── notebooks/                   # Jupyter notebooks
-│   ├── 00-data-inspection.ipynb
-│   ├── 01-eda.ipynb
-│   ├── 02-preprocessing.ipynb
-│   ├── 03-feature-engineering.ipynb
-│   ├── 04-modeling.ipynb
-│   ├── 05-model-comparison.ipynb
-│   └── 06-error-analysis.ipynb
-│
-├── src/                         # Source code
-│   ├── __init__.py
-│   ├── config.py                # Central configuration
-│   ├── ingestion/               # Dataset download (HuggingFace)
-│   ├── preprocessing/           # Arabic normalization & cleaning
-│   ├── validation/              # Data contract validation
-│   ├── features/                # Feature engineering (TF-IDF, lexicon, stylistic)
-│   ├── mining/                  # Model training & prediction
-│   └── evaluation/              # Metrics, confusion matrix, error analysis
-│
-├── api/                         # FastAPI application
-│   ├── __init__.py
-│   ├── main.py                  # API endpoints (/predict, /analyze, /health)
-│   └── schemas.py               # Pydantic request/response models
-│
-├── dashboard/                   # Streamlit dashboard
-│   └── app.py                   # Multi-page dashboard (prediction + results)
-│
-├── models/                      # Trained model artifacts (gitignored)
-│
-├── tests/                       # Test suite
-│   ├── test_preprocessing.py    # Unit tests for Arabic normalization
-│   └── test_api.py              # Integration tests for API endpoints
-│
-└── .github/
-    └── workflows/
-        └── ci.yml               # GitHub Actions CI pipeline
-```
+> **Note sur les poids des modèles (`models/`):**  
+> Le dossier `models/` est ignoré par Git (fichiers > 500 Mo pour les Transformers).  
+> - **Modèles classiques (`best_model.pkl`, `complement_nb_wordchar.pkl`, etc.) :** Régénérés en **< 10 secondes** via `python run_pipeline.py` puis `python -m src.mining.train_improved`.  
+> - **Modèles Transformers (`dziribert_best`, `marbertv2_best`, `arabertv2_best`) :** Déjà présents localement si vous évaluez sur cette machine, ou régénérables via `python scripts/download_models.py`.
 
 ---
 
-## 🚀 Running the Pipeline
+### 6.2 Tester le Dashboard Interactif (Streamlit)
 
-The entire data mining pipeline — from download to model training — runs with a single command:
+Lancez le dashboard dans un terminal :
 
-```bash
-python run_pipeline.py
+```powershell
+.venv\Scripts\python.exe -m streamlit run dashboard/app.py --server.port 8501
 ```
 
-This will execute, in order:
+Ouvrez ensuite **http://localhost:8501** dans votre navigateur.
 
-1. **Ingestion** — Download Dz-Emotion from HuggingFace → `data/raw/`
-2. **Validation** — Validate raw data against the data contract
-3. **Cleaning** — Arabic text normalization → `data/processed/dz_emotion_processed.csv`
-4. **Splitting** — Stratified 70/15/15 split → `data/processed/{train,val,test}.csv`
-5. **Feature Engineering** — TF-IDF + ArSEL lexicon + stylistic features → `data/processed/features/`
-6. **Model Training & Selection** — Train 5 classical classifiers + baseline and serialize `models/best_model.pkl` (pass `--skip-train` to stop after Step 5)
+#### Comment tester chaque fonctionnalité :
+1. **Sélectionner le modèle (Barre latérale gauche) :**  
+   Comparez en direct les 4 niveaux de modèles :
+   - `Transformer Ensemble (3 models — 76.4% Acc)` *(recommandé, meilleur score)*
+   - `Transformer (DziriBERT — 71.9% Acc)`
+   - `Classical Upgraded (Word+Char ComplementNB — 62.6% Acc)` *(ultra-rapide sur CPU)*
+   - `Legacy (Logistic Regression — 53.6% Acc)`
+2. **Onglet `Predict` — Exemples prêts à tester (copier-coller ou cliquer sur les boutons) :**
 
-> **Reproducibility:** Running this command from a clean clone produces identical results in under 30 seconds. All random seeds are fixed (`random_state=42`).
+   | Émotion cible | Phrase de test en Darija algérien | Comportement attendu |
+   |---|---|---|
+   | **Happy** | `الحمد لله فرحت بزاف` | Prédit `happy` avec confiance élevée (> 80%) |
+   | **Anger** | `حسبي الله ونعم الوكيل فيكم يا الظالمين` | Prédit `anger` |
+   | **Fear** | `خفت بزاف ربي يستر` | Prédit `fear` |
+   | **Sadness** | `الله يرحمو ربي يصبر اهلو` | Prédit `sadness` |
+   | **Disgust** | `قسما بالله راني حاشم في بلاصتهم` | Prédit `disgust` |
+   | **Surprise** | `سبحان الله ما كنتش متوقع هذا الخبر` | Prédit `surprise` |
+
+   *(Sous 50% de confiance, l'interface affiche un avertissement « Low confidence ».)*
+
+3. **Onglet `Batch` — Analyse par lot :**
+   - Collez plusieurs lignes (ou importez un fichier `.csv` contenant une colonne `text`) et cliquez sur **Analyze** pour obtenir la distribution des émotions et télécharger le CSV de résultats.
+4. **Onglet `Model` — Métriques & Rapports :**
+   - Consultez le tableau des expériences (`EXP-001` à `EXP-025`), le graphique F1 par émotion, la matrice de confusion du meilleur modèle et les graphiques d'évolution.
 
 ---
 
-## 🌐 Starting the API & Dashboard
+### 6.3 Tester l'API REST (FastAPI & Swagger)
 
-### FastAPI (Prediction API)
+Lancez le serveur API dans un terminal :
 
-```bash
-# Start the API server
-uvicorn api.main:app --host 0.0.0.0 --port 8000
+```powershell
+# Mode par défaut (DziriBERT) :
+.venv\Scripts\python.exe -m uvicorn api.main:app --host 127.0.0.1 --port 8000
 
-# API will be available at:
-# - Prediction:     POST http://localhost:8000/predict
-# - Batch Analysis: POST http://localhost:8000/analyze
-# - Health Check:   GET  http://localhost:8000/health
-# - API Docs:       GET  http://localhost:8000/docs
+# Ou avec le meilleur modèle Ensemble (76.4% Acc) :
+$env:PREDICTOR_TYPE="ensemble"; .venv\Scripts\python.exe -m uvicorn api.main:app --host 127.0.0.1 --port 8000
 ```
 
-**Example request:**
+> Valeurs possibles pour `PREDICTOR_TYPE` : `ensemble` (76.4%), `transformer` (71.9%), `classical_v2` (62.6%), `sklearn` (53.6%).
 
-```bash
-curl -X POST http://localhost:8000/predict \
-  -H "Content-Type: application/json" \
-  -d '{"text": "الحمد لله فرحت بزاف"}'
+#### Interfaces et Endpoints disponibles :
+- **Documentation interactive Swagger UI :** **http://127.0.0.1:8000/docs** *(cliquez sur « Try it out » pour tester sans ligne de commande)*
+- **Accueil & Santé :** `GET http://127.0.0.1:8000/` · `GET http://127.0.0.1:8000/health`
+
+#### Exemples de requêtes (Windows PowerShell) :
+
+```powershell
+# 1. Vérifier l'état de l'API et le modèle chargé
+Invoke-RestMethod -Uri "http://127.0.0.1:8000/health" -Method Get
+
+# 2. Prédire l'émotion d'un texte unique (POST /predict)
+Invoke-RestMethod -Uri "http://127.0.0.1:8000/predict" -Method Post `
+  -ContentType "application/json; charset=utf-8" `
+  -Body '{"text": "الحمد لله فرحت بزاف"}'
+
+# 3. Analyser un lot de textes (POST /analyze)
+Invoke-RestMethod -Uri "http://127.0.0.1:8000/analyze" -Method Post `
+  -ContentType "application/json; charset=utf-8" `
+  -Body '{"texts": ["الحمد لله فرحت بزاف", "خفت بزاف ربي يستر", "حسبي الله ونعم الوكيل"]}'
 ```
 
-### Streamlit Dashboard
-
-```bash
-# Start the dashboard
-streamlit run dashboard/app.py --server.port 8501
-
-# Dashboard will be available at http://localhost:8501
-```
-
-The dashboard includes:
-- **Prediction Page** — Input Arabic text, see predicted emotion with confidence
-- **Results Page** — Model comparison, confusion matrix, key findings
+*(Vous pouvez également importer un fichier CSV via `POST /predict/batch` directement depuis `/docs`.)*
 
 ---
 
-## 🧪 Running Tests
+### 6.4 Reproduire le Pipeline & Lancer les Tests
 
-```bash
-# Run all tests
-pytest tests/ -v
+```powershell
+# 1. Pipeline complet (Ingestion -> Data Contract -> Nettoyage -> Split -> Features -> Modèles classiques)
+.venv\Scripts\python.exe run_pipeline.py
 
-# Run preprocessing tests only
-pytest tests/test_preprocessing.py -v
+# 2. Modèles améliorés (Word+Char ComplementNB + Ensemble Transformers régularisé C=0.03)
+.venv\Scripts\python.exe -m src.mining.train_improved
 
-# Run API tests only
-pytest tests/test_api.py -v
+# 3. Exécuter la suite complète des 63 tests automatisés (Data Contract, Prétraitement, Features, Évaluation, API)
+.venv\Scripts\python.exe -m pytest tests/ -v
 ```
 
 ---
 
-## 🐳 Docker Instructions
-
-### Using Docker Compose (Recommended)
+### 6.5 Déploiement Docker
 
 ```bash
-# Build and start both API and dashboard
+# Construire et démarrer l'API (port 8000) et le Dashboard (port 8501)
 docker-compose up --build
 
-# Services will be available at:
-# - API:       http://localhost:8000
-# - Dashboard: http://localhost:8501
-```
-
-### Using Docker (API only)
-
-```bash
-# Build the image
-docker build -t arabic-emotion-api .
-
-# Run the container
-docker run -p 8000:8000 arabic-emotion-api
-```
-
-### Stopping
-
-```bash
+# Arrêter les conteneurs
 docker-compose down
 ```
 
 ---
 
-## 🤖 Transformer Fine-Tuning (Phase 4+)
+## 📁 7. Complete Repository Map
 
-To reach higher accuracy (target 0.80–0.85 Macro F1), the pipeline includes transformer-based fine-tuning on Algerian Darija:
-
-### DziriBERT (Primary)
-Fine-tunes `alger-ia/dziribert` (Algerian-pretrained BERT) with **Focal Loss** (gamma=2) + **Label Smoothing** (0.1) on the cleaned `text_clean` column (no lemmatization/stemming — dialectal Arabic fine-tuning performs better without these steps).
-
-```bash
-# Fine-tune DziriBERT with Focal Loss + Label Smoothing
-python -m src.mining.finetune_transformer \
-  --model-name alger-ia/dziribert \
-  --output-dir models/dziribert_best \
-  --batch-size 16 --epochs 5 --seed 42
-```
-
-### MARBERTv2 & AraBERTv2 (for Transformer Stacking Ensemble, Phase 6)
-
-```bash
-python -m src.mining.finetune_transformer \
-  --model-name UBC-NLP/MARBERTv2 \
-  --output-dir models/marbertv2_best
-
-python -m src.mining.finetune_transformer \
-  --model-name aubmindlab/bert-base-arabertv2 \
-  --output-dir models/arabertv2_best
-```
-
-Each run extracts **OOF probabilities** (5-fold CV) on train and **test probabilities** for stacking. Results are logged to `docs/experiments/experiment_log.csv` and saved to `models/{model}_best/`.
-
-### Model Distribution (`models/` is gitignored)
-
-Since `models/` is gitignored, fine-tuned transformer checkpoints are not committed by default. To distribute or regenerate:
-
-```bash
-# Option A: Upload to HuggingFace Hub
-HF_REPO_ID=my-org/dziribert-darija-emotion python scripts/upload_model_to_hf.py
-
-# Option B: Regenerate from scratch
-python scripts/download_models.py   # ~10–30 min on GPU, longer on CPU
+```text
+data-mining-project/
+├── README.md                          # Project documentation & teacher evaluation guide
+├── LICENSE                            # MIT License
+├── requirements.txt                   # 21 pinned Python dependencies
+├── run_pipeline.py                    # End-to-end data & classical ML orchestrator
+├── Dockerfile                         # Container image for API & Dashboard
+├── docker-compose.yml                 # Multi-service orchestration (ports 8000 & 8501)
+├── .github/workflows/ci.yml           # GitHub Actions CI (ingestion, validation, pipeline, pytest)
+│
+├── src/                               # Modular Python source code
+│   ├── config.py                      # Hyperparameters, seed (42), checkpoint paths
+│   ├── ingestion/download.py          # Programmatic HuggingFace Dz-Emotion downloader
+│   ├── validation/
+│   │   ├── contract.py                # Formal 14-rule DataContract (VR-001 to VR-042)
+│   │   └── validate.py                # Standalone CLI & discrete validation checks
+│   ├── preprocessing/
+│   │   ├── arabic_cleaner.py          # Diacritics, tatweel, Alef/Yeh/Teh, social noise cleaning
+│   │   └── split.py                   # Stratified 70/15/15 train/val/test splitter
+│   ├── features/
+│   │   ├── tfidf_features.py          # Word (1,2) & Word+Char_wb (2,5) TF-IDF builders
+│   │   ├── lexicon_features.py        # ArSEL Buckwalter->Arabic converter & 8-dim emotion scorer
+│   │   └── build_features.py          # [TF-IDF | ArSEL | Stylistic] matrix builder
+│   ├── mining/
+│   │   ├── baseline.py                # MajorityBaseline classifier
+│   │   ├── train.py                   # Classical ML benchmark & model selection
+│   │   ├── train_improved.py          # Word+Char ComplementNB (EXP-024) & Reg. Stacking (EXP-025)
+│   │   ├── finetune_transformer.py    # DziriBERT / MARBERTv2 / AraBERTv2 fine-tuning + OOF probas
+│   │   ├── losses.py                  # Focal Loss + Label Smoothing
+│   │   └── predict.py                 # Legacy EmotionPredictor wrapper
+│   ├── evaluation/
+│   │   ├── evaluate.py                # Accuracy, Macro-F1, confusion matrices, comparison charts
+│   │   └── error_analysis.py          # Global/local feature explanations & error categorization
+│   └── serving/
+│       └── predictor.py               # Unified BasePredictor (Ensemble, Transformer, ClassicalV2, Sklearn)
+│
+├── api/                               # FastAPI REST backend
+│   ├── main.py                        # Routes: GET /, GET /health, POST /predict, /predict/batch, /analyze
+│   └── schemas.py                     # Pydantic v2 validation & Top-3 response schemas
+│
+├── dashboard/
+│   └── app.py                         # Interactive 3-tab Streamlit app (Predict, Batch, Model)
+│
+├── notebooks/                         # Executed Jupyter notebooks
+│   ├── 00-data-inspection.ipynb       # Initial raw inspection
+│   ├── 01-data-exploration.ipynb      # 10-question EDA on cleaned corpus
+│   ├── 02-data-quality.ipynb          # 10-dimension quality audit
+│   ├── 05-model-comparison.ipynb      # Model comparison & confusion matrix analysis
+│   ├── 06-error-analysis.ipynb        # Explainability & misclassified sample review
+│   └── 08-cross-dataset.ipynb         # Zero-shot evaluation on SemEval-2018 Arabic
+│
+├── docs/
+│   ├── methodology/                   # methodology.md, dataset_evaluation.md, data_contract.md
+│   ├── experiments/experiment_log.csv # Audited log of all 19 completed experiments
+│   ├── reports/                       # Gate G2–G7 sign-offs, quality report, PNG charts
+│   ├── phase1/                        # Phase 1 HTML/CSS academic report templates
+│   └── Phase1_Presentation_Academic_Expert.{pptx,pdf} # 10-slide Phase 1 defense deck
+│
+├── scripts/                           # Helper utilities (download_models, upload_model_to_hf, linear_cli, etc.)
+└── tests/                             # 7 test files (63 collected tests covering all modules & API)
 ```
 
 ---
 
-## 👥 Team Members
+## 👥 8. Team & Academic Deliverables
 
-| Name                  | GitHub                                                              | Role                                                  |
-|-----------------------|---------------------------------------------------------------------|-------------------------------------------------------|
-| **Yahia Achouri**     | [@Yahia995](https://github.com/Yahia995)                           | Data acquisition, pipeline engineering, classical ML   |
-| **Mohamed Bouchoucha**| [@mohamed-bouchoucha](https://github.com/mohamed-bouchoucha)       | Data quality, feature engineering, evaluation, application |
+| Member | GitHub | Primary Responsibilities |
+|---|---|---|
+| **Yahia Achouri** | [@Yahia995](https://github.com/Yahia995) | Data acquisition, pipeline engineering, transformer fine-tuning, classical ML |
+| **Mohamed Bouchoucha** | [@mohamed-bouchoucha](https://github.com/mohamed-bouchoucha) | Data quality & contract, feature engineering, model upgrades, evaluation, API & dashboard |
 
----
-
-## 📄 License
-
-This project is licensed under the **MIT License** — see the [LICENSE](LICENSE) file for details.
-
----
-
-## 🔗 Links
-
-- **Repository:** [github.com/Yahia995/data-mining-project](https://github.com/Yahia995/data-mining-project)
-- **Dataset:** [Dz-Emotion on HuggingFace](https://huggingface.co/datasets/Houdna-khilouf/Dz-Emotion)
-- **ArSEL Lexicon:** [Husseinjd/ArSEL on GitHub](https://github.com/Husseinjd/ArSEL)
-- **Linear Project:** [Arabic Emotion Detection Pipeline](https://linear.app/yahia-workspace/project/arabic-emotion-detection-pipeline-78eea28fafd9)
+- **Academic Presentation (10 slides):** [`docs/Phase1_Presentation_Academic_Expert.pdf`](docs/Phase1_Presentation_Academic_Expert.pdf) ([editable PPTX](docs/Phase1_Presentation_Academic_Expert.pptx))
+- **License:** [MIT License](LICENSE)
